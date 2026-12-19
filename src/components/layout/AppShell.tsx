@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   BarChart3,
   Boxes,
+  Download,
   Headset,
   LogOut,
   Menu,
@@ -21,6 +22,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import type { ActiveTenantContext } from "@/types/database";
 import { buildSupportWhatsAppUrl, SUPPORT_WA_DISPLAY } from "@/lib/constants";
+import { triggerPwaInstallModal } from "@/components/pwa/PwaInstallPrompt";
 import { cn } from "@/lib/utils";
 import { canAccessTenantRoute } from "@/lib/rbac";
 import { Badge } from "@/components/ui/Badge";
@@ -59,6 +61,16 @@ export function AppShell({
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [isStandalonePwa, setIsStandalonePwa] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const standalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone ===
+        true;
+    setIsStandalonePwa(standalone);
+  }, []);
 
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     canAccessTenantRoute(context.member.role, item.href)
@@ -197,6 +209,16 @@ export function AppShell({
               <Headset className="h-3.5 w-3.5" />
               Support WA · {SUPPORT_WA_DISPLAY}
             </a>
+            {!isStandalonePwa && (
+              <button
+                type="button"
+                onClick={triggerPwaInstallModal}
+                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-accent-400/30 bg-accent-500/15 px-3 py-2 text-xs font-semibold text-accent-300 transition hover:bg-accent-500 hover:border-accent-500 hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Install Aplikasi
+              </button>
+            )}
             <button
               type="button"
               onClick={handleLogout}
@@ -292,6 +314,19 @@ export function AppShell({
                 <Headset className="h-4 w-4" />
                 Technical Support ({SUPPORT_WA_DISPLAY})
               </a>
+              {!isStandalonePwa && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    triggerPwaInstallModal();
+                  }}
+                  className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl border border-accent-400/30 bg-accent-500/15 px-3 py-2 text-xs font-semibold text-accent-300 hover:bg-accent-500 hover:text-white"
+                >
+                  <Download className="h-4 w-4" />
+                  Install Aplikasi (PWA)
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleLogout}

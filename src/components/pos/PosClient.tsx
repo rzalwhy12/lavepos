@@ -4,17 +4,24 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Bell,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Download,
   FileText,
+  Landmark,
+  Link2,
   Loader2,
+  Maximize2,
   MessageCircle,
   Minus,
   Plus,
   Printer,
+  QrCode,
   Receipt,
+  RefreshCw,
   Search,
   ShoppingBag,
   Tag,
@@ -27,6 +34,8 @@ import type {
   Category,
   Customer,
   DiscountType,
+  OnlineOrder,
+  OnlineOrderType,
   PaymentMethod,
   PosCheckoutResult,
   Product,
@@ -80,7 +89,14 @@ interface PosClientProps {
   initialProducts: Product[];
   initialCustomers: Customer[];
   initialShift: Shift | null;
+  initialOnlineOrders?: OnlineOrder[];
 }
+
+const ORDER_TYPE_LABELS: Record<OnlineOrderType, string> = {
+  pickup: "Ambil di Tempat",
+  dine_in: "Makan di Tempat",
+  delivery: "Antar / Delivery",
+};
 
 export function PosClient({
   tenant,
@@ -90,6 +106,7 @@ export function PosClient({
   initialProducts,
   initialCustomers,
   initialShift,
+  initialOnlineOrders = [],
 }: PosClientProps) {
   const router = useRouter();
   const toast = useToast();
@@ -118,6 +135,158 @@ export function PosClient({
 
   // Quick-add customer modal
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
+
+  // Payment display modal (large QRIS / bank account for customer)
+  const [paymentDisplayModal, setPaymentDisplayModal] = useState<
+    "qris" | "transfer" | null
+  >(null);
+
+  // Incoming online orders from /menu/[slug]
+  const [onlineOrders, setOnlineOrders] =
+    useState<OnlineOrder[]>(initialOnlineOrders);
+  const [onlineOrdersModalOpen, setOnlineOrdersModalOpen] = useState(false);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
+  const [activeOnlineOrder, setActiveOnlineOrder] =
+    useState<OnlineOrder | null>(null);
+
+  const storefrontUrl = `${getAppBaseUrl()}/menu/${tenant.slug}`;
+
+  const handleCopyMenuLink = async () => {
+    try {
+      await navigator.clipboard.writeText(storefrontUrl);
+      toast.success("Link menu disalin!", storefrontUrl);
+    } catch {
+      toast.error("Gagal menyalin link menu otomatis.");
+    }
+  };
+
+  const refreshOnlineOrders = async () => {
+    setLoadingOrders(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("online_orders")
+        .select("*")
+        .eq("tenant_id", tenant.id)
+        .eq("status", "pending")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      setOnlineOrders((data ?? []) as OnlineOrder[]);
+    } catch (err) {
+      toast.error(
+        "Gagal memuat pesanan online",
+        getReadableErrorMessage(err)
+      );
+    } finally {
+      setLoadingOrders(false);
+    }
+  };
+
+  const handleLoadOnlineOrderToCart = async (order: OnlineOrder) => {
+    const nextCart: CartItem[] = [];
+    const missingItems: string[] = [];
+
+    for (const oi of order.items ?? []) {
+      const prod = products.find((p) => p.id === oi.product_id);
+      if (!prod) {
+        missingItems.push(`${oi.name} (tidak ditemukan/nonaktif)`);
+        continue;
+      }
+      if (prod.track_stock && prod.stock_qty <= 0) {
+        missingItems.push(`${prod.name} (stok habis)`);
+        continue;
+      }
+      const qty =
+        prod.track_stock && prod.stock_qty < oi.qty
+          ? prod.stock_qty
+          : oi.qty;
+      if (qty < oi.qty) {
+        missingItems.push(`${prod.name} (disesuaikan ke stok sisa ${qty})`);
+      }
+      nextCart.push({ product: prod, qty });
+    }
+
+    if (nextCart.length === 0) {
+      toast.error(
+        "Tidak bisa memuat pesanan",
+        "Semua produk pada pesanan ini sudah habis atau tidak tersedia."
+      );
+      return;
+    }
+
+    if (missingItems.length > 0) {
+      toast.info(
+        "Sebagian item disesuaikan",
+        missingItems.join(", ")
+      );
+    }
+
+    // Cari atau tambahkan pelanggan otomatis berdasarkan nomor WA
+    const normPhone = normalizeWhatsAppNumber(order.customer_phone);
+    let matchedCustomer = customers.find(
+      (c) => normPhone && c.phone_normalized === normPhone
+    );
+
+    if (!matchedCustomer && order.customer_name.trim()) {
+      try {
+        const supabase = createClient();
+        const { data: created } = await supabase
+          .from("customers")
+          .insert({
+            tenant_id: tenant.id,
+            name: order.customer_name.trim(),
+            phone_raw: order.customer_phone,
+            phone_normalized: normPhone || null,
+          })
+          .select("*")
+          .single();
+        if (created) {
+          matchedCustomer = created as Customer;
+          setCustomers((prev) => [matchedCustomer!, ...prev]);
+        }
+      } catch {
+        // Biarkan tetap lanjut meski gagal auto-create customer
+      }
+    }
+
+    setCart(nextCart);
+    setPaymentMethod(order.payment_method);
+    setSelectedCustomerId(matchedCustomer?.id || "");
+    setCashReceivedRaw("");
+    setDiscountValueRaw("");
+    setShowDiscountInput(false);
+    setActiveOnlineOrder(order);
+    setOnlineOrdersModalOpen(false);
+    toast.success(
+      `Pesanan ${order.order_code} dimuat ke kasir`,
+      "Periksa pembayaran lalu tekan Bayar untuk menyelesaikan."
+    );
+  };
+
+  const handleCancelOnlineOrder = async (order: OnlineOrder) => {
+    if (!window.confirm(`Batalkan pesanan online ${order.order_code}?`)) return;
+    setCancelingOrderId(order.id);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("online_orders")
+        .update({ status: "canceled" })
+        .eq("id", order.id)
+        .eq("tenant_id", tenant.id);
+      if (error) throw error;
+      setOnlineOrders((prev) => prev.filter((o) => o.id !== order.id));
+      if (activeOnlineOrder?.id === order.id) {
+        setActiveOnlineOrder(null);
+      }
+      toast.success(`Pesanan ${order.order_code} dibatalkan`);
+    } catch (err) {
+      toast.error("Gagal membatalkan pesanan", getReadableErrorMessage(err));
+    } finally {
+      setCancelingOrderId(null);
+    }
+  };
   const [newCustName, setNewCustName] = useState("");
   const [newCustPhone, setNewCustPhone] = useState("");
   const [savingCustomer, setSavingCustomer] = useState(false);
@@ -431,15 +600,35 @@ export function PosClient({
         p_discount_type: parsedDiscountValue > 0 ? discountType : null,
         p_discount_value: parsedDiscountValue > 0 ? parsedDiscountValue : 0,
         p_customer_id: selectedCustomerId || null,
-        p_customer_name: null,
-        p_customer_phone: null,
+        p_customer_name: activeOnlineOrder?.customer_name || null,
+        p_customer_phone: activeOnlineOrder?.customer_phone || null,
         p_shift_id: shift?.id || null,
-        p_notes: null,
+        p_notes: activeOnlineOrder
+          ? `Pesanan Online ${activeOnlineOrder.order_code} (${ORDER_TYPE_LABELS[activeOnlineOrder.order_type]})${
+              activeOnlineOrder.notes ? ` · ${activeOnlineOrder.notes}` : ""
+            }`
+          : null,
       });
 
       if (error) throw error;
 
       const result = data as PosCheckoutResult;
+
+      // Tandai pesanan online sebagai selesai bila berasal dari /menu/[slug]
+      if (activeOnlineOrder) {
+        await supabase
+          .from("online_orders")
+          .update({
+            status: "completed",
+            transaction_id: result.id,
+          })
+          .eq("id", activeOnlineOrder.id)
+          .eq("tenant_id", tenant.id);
+        setOnlineOrders((prev) =>
+          prev.filter((o) => o.id !== activeOnlineOrder.id)
+        );
+        setActiveOnlineOrder(null);
+      }
 
       // Perbarui stok lokal secara instan agar tampilan langsung responsif
       setProducts((prev) =>
@@ -608,6 +797,27 @@ export function PosClient({
           </button>
         )}
       </div>
+
+      {/* Active Online Order Banner */}
+      {activeOnlineOrder && (
+        <div className="flex items-center justify-between gap-2 border-b border-accent-200 bg-accent-50 px-4 py-2 text-xs text-accent-900">
+          <div className="min-w-0 truncate">
+            <span className="font-extrabold">Pesanan Online:</span>{" "}
+            <span className="font-mono font-bold">
+              {activeOnlineOrder.order_code}
+            </span>{" "}
+            · {activeOnlineOrder.customer_name}
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveOnlineOrder(null)}
+            aria-label="Lepas tautan pesanan online"
+            className="shrink-0 rounded p-0.5 text-accent-700 hover:bg-accent-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Customer Picker */}
       <div className="border-b border-slate-100 px-4 py-3">
@@ -836,6 +1046,116 @@ export function PosClient({
           ))}
         </div>
 
+        {/* Tenant QRIS Display when QRIS selected */}
+        {paymentMethod === "qris" && totals.totalAmount > 0 && (
+          <div className="rounded-2xl border border-navy-200 bg-navy-50/60 p-3 text-xs">
+            {tenant.payment_qris_url ? (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPaymentDisplayModal("qris")}
+                  className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-sm"
+                >
+                  <img
+                    src={tenant.payment_qris_url}
+                    alt="QRIS usaha"
+                    className="h-full w-full object-contain"
+                  />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-navy-900">Scan QRIS {tenant.name}</p>
+                  <p className="text-[11px] font-semibold tabular-nums text-accent-600">
+                    Tagihan: {formatRupiah(totals.totalAmount)}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentDisplayModal("qris")}
+                    className="mt-1 inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-navy-800"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    Tampilkan QRIS Besar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                <QrCode className="h-4 w-4 shrink-0 text-slate-400" />
+                <span>
+                  QRIS usaha belum diunggah. Owner dapat mengaturnya di menu{" "}
+                  <Link
+                    href="/settings"
+                    className="font-bold text-navy-800 underline"
+                  >
+                    Pengaturan
+                  </Link>
+                  .
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tenant Bank Account Display when Transfer selected */}
+        {paymentMethod === "transfer" && totals.totalAmount > 0 && (
+          <div className="rounded-2xl border border-navy-200 bg-navy-50/60 p-3 text-xs">
+            {tenant.payment_account_number ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 font-bold text-navy-900">
+                    <Landmark className="h-3.5 w-3.5 text-accent-600" />
+                    {tenant.payment_bank_name || "Transfer Bank"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentDisplayModal("transfer")}
+                    className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2 py-1 text-[10px] font-bold text-white hover:bg-navy-800"
+                  >
+                    <Maximize2 className="h-2.5 w-2.5" />
+                    Besar
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono text-sm font-extrabold tabular-nums text-navy-900">
+                    {tenant.payment_account_number}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(
+                        tenant.payment_account_number || ""
+                      );
+                      toast.success("Nomor rekening disalin!");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-navy-800 ring-1 ring-slate-200 hover:bg-navy-100"
+                  >
+                    <Copy className="h-2.5 w-2.5" />
+                    Salin
+                  </button>
+                </div>
+                {tenant.payment_account_holder && (
+                  <p className="text-[11px] text-slate-600">
+                    a.n. <strong>{tenant.payment_account_holder}</strong>
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                <Landmark className="h-4 w-4 shrink-0 text-slate-400" />
+                <span>
+                  No. rekening usaha belum diatur. Owner dapat mengaturnya di menu{" "}
+                  <Link
+                    href="/settings"
+                    className="font-bold text-navy-800 underline"
+                  >
+                    Pengaturan
+                  </Link>
+                  .
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Quick Cash Section */}
         {paymentMethod === "cash" && totals.totalAmount > 0 && (
           <div className="space-y-2 rounded-2xl border border-slate-100 bg-slate-50/80 p-2.5">
@@ -961,6 +1281,38 @@ export function PosClient({
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={handleCopyMenuLink}
+              title="Salin link katalog menu online untuk pelanggan"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-navy-800 transition hover:bg-navy-50"
+            >
+              <Link2 className="h-3.5 w-3.5 text-accent-500" />
+              <span className="hidden sm:inline">Link Menu</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOnlineOrdersModalOpen(true);
+                refreshOnlineOrders();
+              }}
+              className={cn(
+                "relative inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition",
+                onlineOrders.length > 0
+                  ? "border-accent-300 bg-accent-50 text-accent-800 hover:bg-accent-100"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              )}
+            >
+              <Bell className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Pesanan Online</span>
+              {onlineOrders.length > 0 && (
+                <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-accent-500 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-white">
+                  {onlineOrders.length}
+                </span>
+              )}
+            </button>
 
             <button
               type="button"
@@ -1477,6 +1829,215 @@ export function PosClient({
             </button>
           </div>
         )}
+      </Modal>
+
+      {/* Customer-Facing Large QRIS / Bank Transfer Modal */}
+      <Modal
+        open={Boolean(paymentDisplayModal)}
+        onClose={() => setPaymentDisplayModal(null)}
+        title={
+          paymentDisplayModal === "qris"
+            ? `Scan QRIS · ${tenant.name}`
+            : `Transfer Bank · ${tenant.name}`
+        }
+        subtitle="Tunjukkan layar ini ke pelanggan untuk melakukan pembayaran."
+        size="sm"
+      >
+        <div className="space-y-4 text-center">
+          <div className="rounded-2xl border border-accent-200 bg-accent-50/70 px-4 py-3">
+            <p className="text-[11px] font-semibold text-accent-800">
+              Total Tagihan
+            </p>
+            <p className="text-2xl font-extrabold tabular-nums text-navy-900">
+              {formatRupiah(totals.totalAmount)}
+            </p>
+          </div>
+
+          {paymentDisplayModal === "qris" && tenant.payment_qris_url && (
+            <div className="mx-auto w-64 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-soft">
+              <img
+                src={tenant.payment_qris_url}
+                alt={`QRIS ${tenant.name}`}
+                className="h-auto w-full object-contain"
+              />
+            </div>
+          )}
+
+          {paymentDisplayModal === "transfer" && tenant.payment_account_number && (
+            <div className="space-y-2 rounded-2xl border border-navy-200 bg-navy-50/70 p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-navy-500">
+                {tenant.payment_bank_name || "Transfer Bank"}
+              </p>
+              <p className="font-mono text-2xl font-extrabold tabular-nums text-navy-900">
+                {tenant.payment_account_number}
+              </p>
+              {tenant.payment_account_holder && (
+                <p className="text-xs text-slate-600">
+                  a.n. <strong className="text-navy-900">{tenant.payment_account_holder}</strong>
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(
+                    tenant.payment_account_number || ""
+                  );
+                  toast.success("Nomor rekening disalin!");
+                }}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-4 py-2 text-xs font-bold text-white hover:bg-navy-800"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Salin Nomor Rekening
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setPaymentDisplayModal(null)}
+            className="w-full rounded-2xl bg-slate-100 px-4 py-2.5 text-sm font-bold text-navy-900 hover:bg-slate-200"
+          >
+            Tutup
+          </button>
+        </div>
+      </Modal>
+
+      {/* Incoming Online Orders Modal */}
+      <Modal
+        open={onlineOrdersModalOpen}
+        onClose={() => setOnlineOrdersModalOpen(false)}
+        title={`Pesanan Online Masuk (${onlineOrders.length})`}
+        subtitle="Muat pesanan pelanggan dari link menu ke keranjang kasir untuk memproses pembayaran & cetak nota."
+        size="lg"
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+            <span className="truncate font-mono text-slate-600">
+              {storefrontUrl}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyMenuLink}
+                className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-navy-800"
+              >
+                <Copy className="h-3 w-3" />
+                Salin
+              </button>
+              <button
+                type="button"
+                disabled={loadingOrders}
+                onClick={refreshOnlineOrders}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-navy-800 hover:bg-navy-50"
+              >
+                <RefreshCw
+                  className={cn("h-3 w-3", loadingOrders && "animate-spin")}
+                />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {onlineOrders.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-500">
+              Belum ada pesanan online baru yang menunggu diproses.
+            </div>
+          ) : (
+            <div className="max-h-[58vh] space-y-2.5 overflow-y-auto pr-1">
+              {onlineOrders.map((order) => {
+                const waUrl = buildWhatsAppUrl(
+                  order.customer_phone,
+                  `Halo ${order.customer_name}, pesanan ${order.order_code} di ${tenant.name} sebesar ${formatRupiah(
+                    order.total_amount
+                  )} sedang kami proses.`
+                );
+                return (
+                  <div
+                    key={order.id}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-extrabold text-navy-900">
+                            {order.order_code}
+                          </span>
+                          <Badge variant="orange">
+                            {ORDER_TYPE_LABELS[order.order_type]}
+                          </Badge>
+                          <Badge variant="navy">
+                            {PAYMENT_METHOD_LABELS[order.payment_method]}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-slate-900">
+                          {order.customer_name} ·{" "}
+                          <span className="font-medium tabular-nums text-slate-500">
+                            {formatPhoneDisplay(order.customer_phone)}
+                          </span>
+                        </p>
+                        <p className="text-[11px] tabular-nums text-slate-400">
+                          {formatDateTimeID(order.created_at)}
+                        </p>
+                      </div>
+                      <p className="text-base font-extrabold tabular-nums text-accent-600">
+                        {formatRupiah(order.total_amount)}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700 space-y-1">
+                      {(order.items ?? []).map((it, idx) => (
+                        <div
+                          key={`${order.id}-${it.product_id}-${idx}`}
+                          className="flex justify-between gap-2"
+                        >
+                          <span>
+                            {it.qty}× {it.name}
+                          </span>
+                          <span className="font-semibold tabular-nums">
+                            {formatRupiah(it.line_total)}
+                          </span>
+                        </div>
+                      ))}
+                      {order.notes && (
+                        <p className="border-t border-slate-200 pt-1 text-[11px] italic text-slate-500">
+                          Catatan: {order.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleLoadOnlineOrderToCart(order)}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-3 py-2 text-xs font-bold text-white shadow-orange hover:bg-accent-600"
+                      >
+                        <ShoppingBag className="h-3.5 w-3.5" />
+                        Muat ke Kasir
+                      </button>
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        WA Pelanggan
+                      </a>
+                      <button
+                        type="button"
+                        disabled={cancelingOrderId === order.id}
+                        onClick={() => handleCancelOnlineOrder(order)}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        Batalkan
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

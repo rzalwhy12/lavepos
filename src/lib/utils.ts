@@ -38,6 +38,16 @@ export function getReadableErrorMessage(
     ) {
       return "Fitur konfirmasi pembayaran belum aktif di database. Jalankan migrasi 0019_subscription_payments.sql di Supabase SQL Editor terlebih dahulu.";
     }
+    if (
+      msg.includes("payment_qris_url") ||
+      msg.includes("payment_account_number") ||
+      msg.includes("storefront_enabled") ||
+      msg.includes("online_orders") ||
+      msg.includes("create_public_order") ||
+      msg.includes("get_public_storefront")
+    ) {
+      return "Fitur QRIS/rekening usaha & link menu online belum aktif di database. Jalankan migrasi 0021_tenant_payment_and_storefront.sql di Supabase SQL Editor terlebih dahulu.";
+    }
     return msg;
   }
   return fallback;

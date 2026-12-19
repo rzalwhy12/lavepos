@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Download,
   ExternalLink,
+  Printer,
   ReceiptText,
   TrendingDown,
   TrendingUp,
@@ -35,6 +36,7 @@ import {
   toLocalDateInput,
 } from "@/lib/format";
 import { PAYMENT_METHOD_LABELS } from "@/lib/constants";
+import { printFinancialReportPdf } from "@/lib/print-report";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/Badge";
 
@@ -288,6 +290,18 @@ export function ReportsClient({
     );
   };
 
+  const handlePrintPdf = () => {
+    printFinancialReportPdf({
+      tenant,
+      startKey,
+      endKey,
+      metrics,
+      dailySeries,
+      transactions: filteredTx,
+      expenses: filteredExpenses,
+    });
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
       {/* Header & Exports */}
@@ -302,6 +316,14 @@ export function ReportsClient({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handlePrintPdf}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-2 text-xs font-bold text-white shadow-soft hover:bg-navy-800"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Cetak PDF
+          </button>
           <button
             type="button"
             onClick={handleExportDailySummary}

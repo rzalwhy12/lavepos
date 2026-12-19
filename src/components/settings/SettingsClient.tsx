@@ -8,9 +8,12 @@ import {
   Copy,
   CreditCard,
   Crown,
+  ExternalLink,
   Eye,
   Headset,
   ImagePlus,
+  Landmark,
+  Link2,
   Loader2,
   Mail,
   MessageCircle,
@@ -536,6 +539,27 @@ export function SettingsClient({
     context.tenant.logo_url ?? null
   );
 
+  // Tenant receiving payment settings (QRIS & bank account)
+  const [paymentBankName, setPaymentBankName] = useState(
+    context.tenant.payment_bank_name || ""
+  );
+  const [paymentAccountNumber, setPaymentAccountNumber] = useState(
+    context.tenant.payment_account_number || ""
+  );
+  const [paymentAccountHolder, setPaymentAccountHolder] = useState(
+    context.tenant.payment_account_holder || ""
+  );
+  const [qrisUrl, setQrisUrl] = useState<string | null>(
+    context.tenant.payment_qris_url ?? null
+  );
+  const [qrisFile, setQrisFile] = useState<File | null>(null);
+  const [qrisPreview, setQrisPreview] = useState<string | null>(
+    context.tenant.payment_qris_url ?? null
+  );
+  const [storefrontEnabled, setStorefrontEnabled] = useState(
+    context.tenant.storefront_enabled ?? true
+  );
+
   // Tax settings
   const [taxEnabled, setTaxEnabled] = useState(context.tenant.tax_enabled);
   const [taxName, setTaxName] = useState(context.tenant.tax_name || "PB1");
@@ -593,6 +617,39 @@ export function SettingsClient({
     setLogoUrl(null);
   };
 
+  const handleTenantQrisSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast.error("Format QRIS tidak didukung", "Gunakan JPG, PNG, atau WebP.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error("Ukuran gambar QRIS terlalu besar", "Maksimal 4 MB.");
+      e.target.value = "";
+      return;
+    }
+
+    setQrisFile(file);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setQrisPreview(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveTenantQris = () => {
+    setQrisFile(null);
+    setQrisPreview(null);
+    setQrisUrl(null);
+  };
+
+  const storefrontUrl = `${getAppBaseUrl()}/menu/${context.tenant.slug}`;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
@@ -630,6 +687,36 @@ export function SettingsClient({
         setLogoFile(null);
       }
 
+      let finalQrisUrl = qrisUrl;
+      if (qrisFile) {
+        const ext = qrisFile.name.split(".").pop()?.toLowerCase() || "png";
+        const safeExt = ["jpg", "jpeg", "png", "webp"].includes(ext) ? ext : "png";
+        const filePath = `${context.tenant.id}/qris-${Date.now()}.${safeExt}`;
+
+        const { error: qrisUploadError } = await supabase.storage
+          .from("tenant-qris")
+          .upload(filePath, qrisFile, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: qrisFile.type,
+          });
+
+        if (qrisUploadError) {
+          throw new Error(
+            qrisUploadError.message.includes("Bucket not found")
+              ? "Bucket penyimpanan QRIS usaha belum tersedia. Jalankan migrasi 0021_tenant_payment_and_storefront.sql di Supabase SQL Editor."
+              : `Gagal mengunggah gambar QRIS: ${qrisUploadError.message}`
+          );
+        }
+
+        const { data: qrisUrlData } = supabase.storage
+          .from("tenant-qris")
+          .getPublicUrl(filePath);
+        finalQrisUrl = qrisUrlData.publicUrl;
+        setQrisUrl(finalQrisUrl);
+        setQrisFile(null);
+      }
+
       const { error } = await supabase
         .from("tenants")
         .update({
@@ -638,6 +725,11 @@ export function SettingsClient({
           address: address.trim() || null,
           logo_url: finalLogoUrl,
           receipt_footer: receiptFooter.trim(),
+          payment_bank_name: paymentBankName.trim() || null,
+          payment_account_number: paymentAccountNumber.trim() || null,
+          payment_account_holder: paymentAccountHolder.trim() || null,
+          payment_qris_url: finalQrisUrl,
+          storefront_enabled: storefrontEnabled,
           tax_enabled: taxEnabled,
           tax_name: taxName.trim() || "Pajak",
           tax_rate: taxRateNum,
@@ -648,7 +740,7 @@ export function SettingsClient({
       if (error) throw error;
       toast.success(
         "Pengaturan tersimpan",
-        "Perubahan profil usaha & pajak langsung berlaku untuk transaksi berikutnya."
+        "Profil usaha, metode pembayaran (QRIS/rekening), link menu online & pajak telah diperbarui."
       );
       router.refresh();
     } catch (err) {
@@ -996,6 +1088,213 @@ export function SettingsClient({
               />
             </div>
           </div>
+        </section>
+
+        {/* Metode Pembayaran Usaha (QRIS & Rekening Bank) */}
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-soft sm:p-6">
+          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3.5">
+            <Landmark className="h-5 w-5 text-accent-500" />
+            <div>
+              <h2 className="text-base font-bold text-navy-900">
+                Metode Pembayaran Usaha (QRIS &amp; Rekening Bank)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Otomatis ditampilkan saat pelanggan membayar via QRIS / Transfer di{" "}
+                <strong>Kasir (POS)</strong> maupun di{" "}
+                <strong>Link Menu Online</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
+            {qrisPreview ? (
+              <div className="relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-soft">
+                <img
+                  src={qrisPreview}
+                  alt="QRIS usaha"
+                  className="h-full w-full object-contain"
+                />
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveTenantQris}
+                    aria-label="Hapus gambar QRIS"
+                    className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-navy-900/85 text-white hover:bg-rose-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-400">
+                <QrCode className="h-8 w-8" />
+              </div>
+            )}
+
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-navy-900">
+                Gambar QRIS Toko / Usaha
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Format JPG, PNG, atau WebP · Maks. 4 MB. Gunakan gambar QRIS yang
+                jelas agar mudah di-scan pelanggan.
+              </p>
+              {canEdit && (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-navy-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-navy-800">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    {qrisPreview ? "Ganti QRIS" : "Upload Gambar QRIS"}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleTenantQrisSelect}
+                      className="sr-only"
+                    />
+                  </label>
+                  {qrisPreview && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveTenantQris}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Nama Bank / E-Wallet
+              </label>
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={paymentBankName}
+                onChange={(e) => setPaymentBankName(e.target.value)}
+                placeholder="Contoh: BCA / BRI / Mandiri"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white disabled:opacity-60"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Nomor Rekening
+              </label>
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={paymentAccountNumber}
+                onChange={(e) => setPaymentAccountNumber(e.target.value)}
+                placeholder="Contoh: 1234567890"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-mono font-bold tabular-nums outline-none focus:border-accent-500 focus:bg-white disabled:opacity-60"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Atas Nama Pemilik Rekening
+              </label>
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={paymentAccountHolder}
+                onChange={(e) => setPaymentAccountHolder(e.target.value)}
+                placeholder="Contoh: Kopi Senja"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white disabled:opacity-60"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Link Menu & Pemesanan Online */}
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-soft sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <Link2 className="h-5 w-5 text-navy-700" />
+              <div>
+                <h2 className="text-base font-bold text-navy-900">
+                  Link Menu &amp; Pemesanan Online
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Bagikan link ini ke WhatsApp atau Instagram agar pelanggan bisa
+                  melihat katalog menu &amp; langsung memesan.
+                </p>
+              </div>
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-2.5">
+              <span className="text-xs font-bold text-slate-700">
+                {storefrontEnabled ? "Aktif" : "Nonaktif"}
+              </span>
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                checked={storefrontEnabled}
+                onChange={(e) => setStorefrontEnabled(e.target.checked)}
+                className="h-5 w-5 rounded border-slate-300 text-accent-500 focus:ring-accent-500"
+              />
+            </label>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-navy-200/80 bg-navy-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-500">
+                URL Katalog Menu Usaha Anda
+              </p>
+              <p className="mt-1 truncate font-mono text-sm font-bold text-navy-900">
+                {storefrontUrl}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(storefrontUrl);
+                    toast.success("Link menu disalin!");
+                  } catch {
+                    toast.error("Gagal menyalin link otomatis.");
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-navy-800"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Salin Link
+              </button>
+              <a
+                href={`/menu/${context.tenant.slug}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-navy-200 bg-white px-3.5 py-2 text-xs font-bold text-navy-800 hover:bg-navy-50"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Buka Link
+              </a>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `Halo! Lihat menu & pesan langsung dari ${context.tenant.name} di sini:\n${storefrontUrl}`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Bagikan WA
+              </a>
+            </div>
+          </div>
+
+          <p className="mt-2.5 text-[11px] text-slate-500">
+            Pesanan yang dikirim pelanggan akan masuk ke tombol{" "}
+            <strong className="text-navy-900">Pesanan Online</strong> di halaman{" "}
+            <strong>Kasir (/pos)</strong> dan siap dimuat ke keranjang dengan
+            1 klik.
+          </p>
         </section>
 
         {/* Simple Tax Settings */}

@@ -2,7 +2,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveTenantContext } from "@/lib/tenant";
 import { PosClient } from "@/components/pos/PosClient";
-import type { Category, Customer, Product, Shift } from "@/types/database";
+import type {
+  Category,
+  Customer,
+  OnlineOrder,
+  Product,
+  Shift,
+} from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +23,7 @@ export default async function PosPage() {
     { data: products },
     { data: customers },
     { data: activeShift },
+    { data: onlineOrders },
   ] = await Promise.all([
     supabase
       .from("categories")
@@ -44,6 +51,13 @@ export default async function PosPage() {
       .order("opened_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
+    supabase
+      .from("online_orders")
+      .select("*")
+      .eq("tenant_id", context.tenant.id)
+      .eq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(50),
   ]);
 
   return (
@@ -55,6 +69,7 @@ export default async function PosPage() {
       initialProducts={(products ?? []) as Product[]}
       initialCustomers={(customers ?? []) as Customer[]}
       initialShift={(activeShift ?? null) as Shift | null}
+      initialOnlineOrders={(onlineOrders ?? []) as OnlineOrder[]}
     />
   );
 }

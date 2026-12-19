@@ -91,6 +91,11 @@ export interface Tenant {
   tax_name: string;
   tax_rate: number;
   tax_mode: TaxMode;
+  payment_bank_name?: string | null;
+  payment_account_number?: string | null;
+  payment_account_holder?: string | null;
+  payment_qris_url?: string | null;
+  storefront_enabled?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -373,4 +378,79 @@ export interface SubscriptionPayment {
   created_at: string;
   updated_at: string;
   plans?: { id?: string; name: string; code: string } | null;
+}
+
+export type OnlineOrderType = "pickup" | "dine_in" | "delivery";
+export type OnlineOrderStatus = "pending" | "completed" | "canceled";
+
+export interface OnlineOrderItem {
+  product_id: string;
+  name: string;
+  sku: string | null;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+}
+
+export interface OnlineOrder {
+  id: string;
+  tenant_id: string;
+  order_code: string;
+  customer_name: string;
+  customer_phone: string;
+  order_type: OnlineOrderType;
+  payment_method: "cash" | "qris" | "transfer";
+  notes: string | null;
+  items: OnlineOrderItem[];
+  subtotal: number;
+  tax_enabled_snapshot: boolean;
+  tax_name_snapshot: string;
+  tax_rate_snapshot: number;
+  tax_mode_snapshot: TaxMode;
+  tax_amount: number;
+  total_amount: number;
+  status: OnlineOrderStatus;
+  transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublicStorefrontProduct {
+  id: string;
+  category_id: string | null;
+  sku: string | null;
+  name: string;
+  price: number;
+  stock_qty: number;
+  low_stock_threshold: number;
+  track_stock: boolean;
+  color_tag: string;
+  image_url: string | null;
+}
+
+export interface PublicStorefrontData {
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    phone: string | null;
+    address: string | null;
+    logo_url: string | null;
+    receipt_footer: string;
+    tax_enabled: boolean;
+    tax_name: string;
+    tax_rate: number;
+    tax_mode: TaxMode;
+    payment_bank_name: string | null;
+    payment_account_number: string | null;
+    payment_account_holder: string | null;
+    payment_qris_url: string | null;
+  };
+  accepting_orders: boolean;
+  categories: Array<{
+    id: string;
+    name: string;
+    color: string;
+  }>;
+  products: PublicStorefrontProduct[];
 }
