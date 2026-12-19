@@ -2,7 +2,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft, ShieldAlert, Store, Terminal } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { AdminClient, type AdminOverviewData } from "@/components/admin/AdminClient";
+import {
+  AdminClient,
+  type AdminOverviewData,
+  type AdminPaymentsPayload,
+} from "@/components/admin/AdminClient";
 
 export const dynamic = "force-dynamic";
 
@@ -82,11 +86,15 @@ ON CONFLICT (user_id) DO NOTHING;`;
     );
   }
 
-  const [{ data: overview, error: overviewError }, { data: usersAndLogs }] =
-    await Promise.all([
-      supabase.rpc("admin_get_overview"),
-      supabase.rpc("admin_get_users_and_logs"),
-    ]);
+  const [
+    { data: overview, error: overviewError },
+    { data: usersAndLogs },
+    { data: paymentsMeta },
+  ] = await Promise.all([
+    supabase.rpc("admin_get_overview"),
+    supabase.rpc("admin_get_users_and_logs"),
+    supabase.rpc("admin_get_subscription_payments"),
+  ]);
 
   if (overviewError || !overview) {
     return (
@@ -141,6 +149,7 @@ ON CONFLICT (user_id) DO NOTHING;`;
           }>;
         }) ?? null
       }
+      initialPaymentsMeta={(paymentsMeta as AdminPaymentsPayload | null) ?? null}
     />
   );
 }

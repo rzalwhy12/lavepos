@@ -349,6 +349,7 @@ export interface PlatformBillingSettings {
   account_number: string;
   account_holder: string;
   instructions: string;
+  qris_image_url: string | null;
   support_whatsapp: string;
   updated_at: string;
 }

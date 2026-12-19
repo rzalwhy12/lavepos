@@ -7,21 +7,35 @@ import {
   Activity,
   ArrowLeft,
   Building2,
+  CheckCircle2,
+  Clock,
+  CreditCard,
   Crown,
+  Eye,
+  ImagePlus,
+  Landmark,
   Loader2,
   LogOut,
   Pencil,
+  QrCode,
   RefreshCw,
   Search,
   ShieldCheck,
-  Store,
   Trash2,
   TrendingUp,
   Users,
   Wallet,
+  X,
+  XCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { Plan, SubscriptionStatus, TaxMode } from "@/types/database";
+import type {
+  Plan,
+  PlatformBillingSettings,
+  SubscriptionPaymentStatus,
+  SubscriptionStatus,
+  TaxMode,
+} from "@/types/database";
 import { formatDateID, formatDateTimeID, formatRupiah, parseRupiahInput } from "@/lib/format";
 import { cn, getReadableErrorMessage } from "@/lib/utils";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -125,14 +139,44 @@ export interface PlatformMetaPayload {
   }>;
 }
 
+export interface AdminPaymentRow {
+  id: string;
+  tenant_id: string;
+  tenant_name: string;
+  tenant_slug: string;
+  tenant_phone: string | null;
+  plan_id: string;
+  plan_name: string;
+  plan_code: string;
+  duration_months: 1 | 3 | 6 | 12;
+  amount: number;
+  sender_name: string;
+  sender_bank: string | null;
+  proof_path: string;
+  notes: string | null;
+  status: SubscriptionPaymentStatus;
+  submitted_email: string | null;
+  reviewed_at: string | null;
+  admin_note: string | null;
+  created_at: string;
+}
+
+export interface AdminPaymentsPayload {
+  pending_count: number;
+  billing_settings: PlatformBillingSettings | null;
+  payments: AdminPaymentRow[];
+}
+
 export function AdminClient({
   adminEmail,
   initialData,
   initialPlatformMeta,
+  initialPaymentsMeta = null,
 }: {
   adminEmail: string;
   initialData: AdminOverviewData;
   initialPlatformMeta?: PlatformMetaPayload | null;
+  initialPaymentsMeta?: AdminPaymentsPayload | null;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -141,10 +185,49 @@ export function AdminClient({
   const [platformMeta, setPlatformMeta] = useState<PlatformMetaPayload | null>(
     initialPlatformMeta ?? null
   );
+  const [paymentsMeta, setPaymentsMeta] = useState<AdminPaymentsPayload | null>(
+    initialPaymentsMeta
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<
-    "tenants" | "plans" | "users" | "logs" | "system"
+    "tenants" | "payments" | "plans" | "users" | "logs" | "system"
   >("tenants");
+
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<
+    "all" | SubscriptionPaymentStatus
+  >("all");
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [loadingProofId, setLoadingProofId] = useState<string | null>(null);
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<{
+    payment: AdminPaymentRow;
+    decision: "approve" | "reject";
+  } | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  // Billing / Bank Settings Modal
+  const [billingModalOpen, setBillingModalOpen] = useState(false);
+  const [bBankName, setBBankName] = useState(
+    initialPaymentsMeta?.billing_settings?.bank_name ?? "Transfer Bank / QRIS"
+  );
+  const [bAccountNumber, setBAccountNumber] = useState(
+    initialPaymentsMeta?.billing_settings?.account_number ?? ""
+  );
+  const [bAccountHolder, setBAccountHolder] = useState(
+    initialPaymentsMeta?.billing_settings?.account_holder ?? "Admin LavePOS"
+  );
+  const [bInstructions, setBInstructions] = useState(
+    initialPaymentsMeta?.billing_settings?.instructions ?? ""
+  );
+  const [bQrisUrl, setBQrisUrl] = useState<string | null>(
+    initialPaymentsMeta?.billing_settings?.qris_image_url ?? null
+  );
+  const [bQrisFile, setBQrisFile] = useState<File | null>(null);
+  const [bQrisPreview, setBQrisPreview] = useState<string | null>(
+    initialPaymentsMeta?.billing_settings?.qris_image_url ?? null
+  );
+  const [savingBilling, setSavingBilling] = useState(false);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | SubscriptionStatus>("all");
@@ -248,18 +331,199 @@ export function AdminClient({
     setRefreshing(true);
     try {
       const supabase = createClient();
-      const [{ data: fresh, error }, { data: meta }] = await Promise.all([
+      const [
+        { data: fresh, error },
+        { data: meta },
+        { data: payData },
+      ] = await Promise.all([
         supabase.rpc("admin_get_overview"),
         supabase.rpc("admin_get_users_and_logs"),
+        supabase.rpc("admin_get_subscription_payments"),
       ]);
       if (error) throw error;
       setData(fresh as AdminOverviewData);
       if (meta) setPlatformMeta(meta as PlatformMetaPayload);
+      if (payData) setPaymentsMeta(payData as AdminPaymentsPayload);
       toast.success("Data diperbarui");
     } catch (err) {
       toast.error("Gagal memuat ulang data", getReadableErrorMessage(err));
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const pendingPaymentsCount = paymentsMeta?.pending_count ?? 0;
+
+  const filteredPayments = useMemo(() => {
+    const list = paymentsMeta?.payments ?? [];
+    const q = paymentSearch.trim().toLowerCase();
+    return list.filter((p) => {
+      if (paymentStatusFilter !== "all" && p.status !== paymentStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.tenant_name.toLowerCase().includes(q) ||
+        p.tenant_slug.toLowerCase().includes(q) ||
+        p.sender_name.toLowerCase().includes(q) ||
+        (p.sender_bank && p.sender_bank.toLowerCase().includes(q)) ||
+        (p.submitted_email && p.submitted_email.toLowerCase().includes(q))
+      );
+    });
+  }, [paymentsMeta?.payments, paymentSearch, paymentStatusFilter]);
+
+  const handleViewProof = async (payment: AdminPaymentRow) => {
+    setLoadingProofId(payment.id);
+    try {
+      const supabase = createClient();
+      const { data: signed, error } = await supabase.storage
+        .from("payment-proofs")
+        .createSignedUrl(payment.proof_path, 3600);
+      if (error || !signed?.signedUrl) {
+        throw error || new Error("Gagal memuat gambar bukti transfer.");
+      }
+      setProofPreviewUrl(signed.signedUrl);
+    } catch (err) {
+      toast.error(
+        "Tidak dapat membuka bukti transfer",
+        getReadableErrorMessage(err)
+      );
+    } finally {
+      setLoadingProofId(null);
+    }
+  };
+
+  const openReviewModal = (
+    payment: AdminPaymentRow,
+    decision: "approve" | "reject"
+  ) => {
+    if (!isSuperAdmin) return;
+    setReviewTarget({ payment, decision });
+    setReviewNote("");
+  };
+
+  const handleConfirmReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || !reviewTarget) return;
+
+    setSubmittingReview(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc(
+        "admin_review_subscription_payment",
+        {
+          p_payment_id: reviewTarget.payment.id,
+          p_decision: reviewTarget.decision,
+          p_admin_note: reviewNote.trim() || null,
+        }
+      );
+      if (error) throw error;
+
+      toast.success(
+        reviewTarget.decision === "approve"
+          ? `Pembayaran "${reviewTarget.payment.tenant_name}" disetujui & paket aktif!`
+          : `Pembayaran "${reviewTarget.payment.tenant_name}" ditolak.`
+      );
+      setReviewTarget(null);
+      await reloadOverview();
+      router.refresh();
+    } catch (err) {
+      toast.error(
+        "Gagal memproses konfirmasi pembayaran",
+        getReadableErrorMessage(err)
+      );
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const openBillingModal = () => {
+    const bs = paymentsMeta?.billing_settings;
+    setBBankName(bs?.bank_name ?? "Transfer Bank / QRIS");
+    setBAccountNumber(bs?.account_number ?? "");
+    setBAccountHolder(bs?.account_holder ?? "Admin LavePOS");
+    setBInstructions(bs?.instructions ?? "");
+    setBQrisUrl(bs?.qris_image_url ?? null);
+    setBQrisPreview(bs?.qris_image_url ?? null);
+    setBQrisFile(null);
+    setBillingModalOpen(true);
+  };
+
+  const handleQrisFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast.error("Format QRIS tidak didukung", "Gunakan JPG, PNG, atau WebP.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error("Ukuran gambar QRIS terlalu besar", "Maksimal 4 MB.");
+      e.target.value = "";
+      return;
+    }
+    setBQrisFile(file);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setBQrisPreview(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveBilling = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    setSavingBilling(true);
+    try {
+      const supabase = createClient();
+      let finalQrisUrl = bQrisUrl;
+
+      if (bQrisFile) {
+        const ext = bQrisFile.name.split(".").pop()?.toLowerCase() || "png";
+        const safeExt = ["jpg", "jpeg", "png", "webp"].includes(ext) ? ext : "png";
+        const filePath = `qris/qris-${Date.now()}.${safeExt}`;
+
+        const { error: uploadErr } = await supabase.storage
+          .from("platform-assets")
+          .upload(filePath, bQrisFile, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: bQrisFile.type,
+          });
+
+        if (uploadErr) {
+          throw new Error(
+            uploadErr.message.includes("Bucket not found")
+              ? "Bucket QRIS (platform-assets) belum tersedia. Jalankan migrasi 0020_billing_qris_image.sql di Supabase SQL Editor."
+              : `Gagal mengunggah gambar QRIS: ${uploadErr.message}`
+          );
+        }
+
+        const { data: pubData } = supabase.storage
+          .from("platform-assets")
+          .getPublicUrl(filePath);
+        finalQrisUrl = pubData.publicUrl;
+      }
+
+      const { error } = await supabase.rpc("admin_update_billing_settings", {
+        p_bank_name: bBankName.trim(),
+        p_account_number: bAccountNumber.trim(),
+        p_account_holder: bAccountHolder.trim(),
+        p_instructions: bInstructions.trim(),
+        p_qris_image_url: finalQrisUrl,
+      });
+      if (error) throw error;
+      toast.success("Info rekening & QRIS pembayaran berhasil diperbarui!");
+      setBillingModalOpen(false);
+      await reloadOverview();
+    } catch (err) {
+      toast.error(
+        "Gagal menyimpan info pembayaran",
+        getReadableErrorMessage(err)
+      );
+    } finally {
+      setSavingBilling(false);
     }
   };
 
@@ -407,7 +671,7 @@ export function AdminClient({
   const stats = data.stats;
 
   return (
-    <div className="min-h-screen bg-canvas">
+    <div className="min-h-screen overflow-x-hidden bg-canvas">
       {/* Top Navy Header */}
       <header className="sticky top-0 z-30 border-b border-navy-800 bg-navy-900 text-white shadow-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
@@ -547,6 +811,11 @@ export function AdminClient({
           {(
             [
               { id: "tenants", label: `Usaha & Langganan (${data.tenants.length})` },
+              {
+                id: "payments",
+                label: "Konfirmasi Bayar",
+                badge: pendingPaymentsCount,
+              },
               { id: "plans", label: `Paket (${data.plans.length})` },
               { id: "users", label: `Pengguna (${platformMeta?.users?.length ?? 0})` },
               { id: "logs", label: `System Logs (${platformMeta?.logs?.length ?? 0})` },
@@ -558,13 +827,18 @@ export function AdminClient({
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                "shrink-0 rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm",
+                "inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm",
                 tab === item.id
                   ? "bg-navy-900 text-white shadow-sm"
                   : "text-slate-600 hover:bg-navy-50 hover:text-navy-900"
               )}
             >
               {item.label}
+              {"badge" in item && item.badge > 0 && (
+                <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-accent-500 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-white">
+                  {item.badge}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -705,6 +979,199 @@ export function AdminClient({
                 </table>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* TAB: PAYMENTS APPROVAL */}
+        {tab === "payments" && (
+          <div className="space-y-4">
+            {/* Info Rekening Tujuan Saat Ini */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-navy-200 bg-white p-4 shadow-soft sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy-900 text-accent-400">
+                  <Landmark className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 text-xs">
+                  <p className="font-bold text-navy-900">
+                    Rekening Tujuan Pembayaran:{" "}
+                    {paymentsMeta?.billing_settings?.bank_name ??
+                      "Transfer Bank / QRIS"}
+                  </p>
+                  <p className="mt-0.5 break-words font-mono font-bold text-accent-600">
+                    {paymentsMeta?.billing_settings?.account_number ?? "-"} · a.n.{" "}
+                    {paymentsMeta?.billing_settings?.account_holder ??
+                      "Admin LavePOS"}
+                  </p>
+                  {paymentsMeta?.billing_settings?.qris_image_url && (
+                    <div className="mt-2 inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                      <QrCode className="h-3.5 w-3.5" />
+                      QRIS Aktif
+                      <a
+                        href={paymentsMeta.billing_settings.qris_image_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline hover:text-emerald-900"
+                      >
+                        Lihat QRIS
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </div>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={openBillingModal}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-navy-800"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Atur Rekening &amp; QRIS
+                </button>
+              )}
+            </div>
+
+            {/* Filter & Search */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft sm:flex-row">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={paymentSearch}
+                  onChange={(e) => setPaymentSearch(e.target.value)}
+                  placeholder="Cari nama usaha, pengirim, atau bank..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-10 pr-4 text-sm outline-none focus:border-accent-500 focus:bg-white"
+                />
+              </div>
+              <select
+                value={paymentStatusFilter}
+                onChange={(e) =>
+                  setPaymentStatusFilter(
+                    e.target.value as "all" | SubscriptionPaymentStatus
+                  )
+                }
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-navy-900 outline-none focus:border-accent-500"
+              >
+                <option value="all">Semua Status</option>
+                <option value="pending">Menunggu Verifikasi</option>
+                <option value="approved">Disetujui</option>
+                <option value="rejected">Ditolak</option>
+              </select>
+            </div>
+
+            {!paymentsMeta ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-900">
+                Data konfirmasi pembayaran belum tersedia. Jalankan migrasi{" "}
+                <code className="font-mono font-bold">
+                  0019_subscription_payments.sql
+                </code>{" "}
+                di Supabase SQL Editor lalu klik <strong>Refresh</strong>.
+              </div>
+            ) : filteredPayments.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-12 text-center text-sm text-slate-500 shadow-soft">
+                Belum ada konfirmasi pembayaran yang cocok dengan filter.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredPayments.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft sm:flex-row sm:items-center sm:p-5"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-extrabold text-navy-900">
+                          {p.tenant_name}
+                        </span>
+                        <Badge variant="navy">
+                          {p.plan_name} · {p.duration_months} Bulan
+                        </Badge>
+                        {p.status === "pending" ? (
+                          <Badge variant="orange">
+                            <Clock className="h-3 w-3" />
+                            Menunggu Verifikasi
+                          </Badge>
+                        ) : p.status === "approved" ? (
+                          <Badge variant="emerald">Disetujui</Badge>
+                        ) : (
+                          <Badge variant="rose">Ditolak</Badge>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                        <span>
+                          Nominal:{" "}
+                          <strong className="font-extrabold tabular-nums text-accent-600">
+                            {formatRupiah(p.amount)}
+                          </strong>
+                        </span>
+                        <span>
+                          Pengirim:{" "}
+                          <strong className="text-navy-900">
+                            {p.sender_bank ? `${p.sender_bank} - ` : ""}
+                            {p.sender_name}
+                          </strong>
+                        </span>
+                        <span className="tabular-nums text-slate-400">
+                          {formatDateTimeID(p.created_at)}
+                        </span>
+                      </div>
+
+                      {(p.notes || p.admin_note) && (
+                        <div className="flex flex-wrap gap-2 pt-0.5 text-[11px]">
+                          {p.notes && (
+                            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-700">
+                              Catatan User: {p.notes}
+                            </span>
+                          )}
+                          {p.admin_note && (
+                            <span className="rounded-lg bg-navy-50 px-2.5 py-1 font-medium text-navy-800">
+                              Catatan Admin: {p.admin_note}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={loadingProofId === p.id}
+                        onClick={() => handleViewProof(p)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-navy-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-navy-50 disabled:opacity-50"
+                      >
+                        {loadingProofId === p.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                        Lihat Bukti
+                      </button>
+
+                      {isSuperAdmin && p.status === "pending" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openReviewModal(p, "approve")}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openReviewModal(p, "reject")}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            Tolak
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -925,30 +1392,30 @@ export function AdminClient({
         {/* TAB 3: SYSTEM */}
         {tab === "system" && (
           <div className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-soft">
+            <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft sm:p-6">
               <h2 className="text-base font-extrabold text-navy-900">
                 Statistik Database Lintas Usaha
               </h2>
               <div className="mt-4 space-y-3 text-sm">
-                <div className="flex justify-between border-b border-slate-100 pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <span className="text-slate-500">Total Pajak Terkumpul</span>
                   <span className="font-extrabold tabular-nums text-navy-900">
                     {formatRupiah(stats.total_tax)}
                   </span>
                 </div>
-                <div className="flex justify-between border-b border-slate-100 pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <span className="text-slate-500">Total Pengeluaran Tercatat</span>
                   <span className="font-extrabold tabular-nums text-rose-600">
                     {formatRupiah(stats.total_expenses)}
                   </span>
                 </div>
-                <div className="flex justify-between border-b border-slate-100 pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <span className="text-slate-500">Langganan Menunggak</span>
                   <span className="font-extrabold tabular-nums text-accent-600">
                     {stats.past_due_subs}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-slate-500">Langganan Berakhir / Batal</span>
                   <span className="font-extrabold tabular-nums text-slate-700">
                     {stats.expired_subs}
@@ -957,15 +1424,15 @@ export function AdminClient({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-navy-800 bg-navy-900 p-6 text-white shadow-card">
+            <div className="min-w-0 rounded-2xl border border-navy-800 bg-navy-900 p-4 text-white shadow-card sm:p-6">
               <h2 className="text-base font-extrabold">
                 Tambah Admin Developer Lain
               </h2>
-              <p className="mt-1 text-xs text-navy-200">
+              <p className="mt-1 text-xs leading-relaxed text-navy-200">
                 Jalankan SQL berikut di Supabase SQL Editor untuk memberikan akses
                 ke email tim developer lain:
               </p>
-              <pre className="mt-3 overflow-x-auto rounded-xl bg-navy-950 p-3.5 font-mono text-[11px] leading-relaxed text-accent-300">
+              <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-xl bg-navy-950 p-3.5 font-mono text-[11px] leading-relaxed text-accent-300 sm:whitespace-pre sm:break-normal">
 {`INSERT INTO public.platform_admins (user_id, email, note)
 SELECT id, email, 'Tim developer'
 FROM auth.users
@@ -1380,6 +1847,269 @@ ON CONFLICT (user_id) DO NOTHING;`}
             </div>
           </form>
         )}
+      </Modal>
+      {/* MODAL: Preview Bukti Transfer */}
+      <Modal
+        open={Boolean(proofPreviewUrl)}
+        onClose={() => setProofPreviewUrl(null)}
+        title="Bukti Transfer Pembayaran"
+        size="md"
+      >
+        {proofPreviewUrl && (
+          <div className="space-y-3">
+            <div className="max-h-[65vh] overflow-auto rounded-2xl border border-slate-200 bg-slate-50 p-2">
+              <img
+                src={proofPreviewUrl}
+                alt="Bukti transfer pelanggan"
+                className="mx-auto max-h-[60vh] w-auto rounded-xl object-contain"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <a
+                href={proofPreviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl bg-navy-900 px-4 py-2 text-xs font-bold text-white hover:bg-navy-800"
+              >
+                Buka Ukuran Penuh
+              </a>
+              <button
+                type="button"
+                onClick={() => setProofPreviewUrl(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* MODAL: Approve / Tolak Pembayaran (Super Admin Only) */}
+      <Modal
+        open={Boolean(reviewTarget)}
+        onClose={() => {
+          if (!submittingReview) setReviewTarget(null);
+        }}
+        title={
+          reviewTarget?.decision === "approve"
+            ? `Setujui Pembayaran · ${reviewTarget?.payment.tenant_name ?? ""}`
+            : `Tolak Pembayaran · ${reviewTarget?.payment.tenant_name ?? ""}`
+        }
+        subtitle={
+          reviewTarget?.decision === "approve"
+            ? "Paket langganan usaha ini akan langsung aktif dan diperpanjang otomatis."
+            : "Berikan alasan penolakan agar pemilik usaha dapat mengirim ulang bukti yang sesuai."
+        }
+        size="md"
+      >
+        {reviewTarget && (
+          <form onSubmit={handleConfirmReview} className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
+              <p className="font-bold text-navy-900">
+                Paket {reviewTarget.payment.plan_name} ·{" "}
+                {reviewTarget.payment.duration_months} Bulan
+              </p>
+              <p className="font-extrabold tabular-nums text-accent-600">
+                Nominal: {formatRupiah(reviewTarget.payment.amount)}
+              </p>
+              <p className="text-slate-600">
+                Pengirim:{" "}
+                {reviewTarget.payment.sender_bank
+                  ? `${reviewTarget.payment.sender_bank} - `
+                  : ""}
+                {reviewTarget.payment.sender_name}
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Catatan Admin{" "}
+                {reviewTarget.decision === "reject"
+                  ? "(Disarankan diisi)"
+                  : "(Opsional)"}
+              </label>
+              <input
+                type="text"
+                value={reviewNote}
+                onChange={(e) => setReviewNote(e.target.value)}
+                placeholder={
+                  reviewTarget.decision === "approve"
+                    ? "Contoh: Transfer terverifikasi masuk"
+                    : "Contoh: Nominal transfer tidak sesuai / bukti buram"
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={submittingReview}
+                onClick={() => setReviewTarget(null)}
+                className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={submittingReview}
+                className={cn(
+                  "inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60",
+                  reviewTarget.decision === "approve"
+                    ? "bg-emerald-600 hover:bg-emerald-700"
+                    : "bg-rose-600 hover:bg-rose-700"
+                )}
+              >
+                {submittingReview && (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                )}
+                {reviewTarget.decision === "approve"
+                  ? "Ya, Setujui & Aktifkan"
+                  : "Ya, Tolak Pembayaran"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* MODAL: Atur Rekening Tujuan Pembayaran */}
+      <Modal
+        open={billingModalOpen}
+        onClose={() => {
+          if (!savingBilling) setBillingModalOpen(false);
+        }}
+        title="Pengaturan Rekening Tujuan Pembayaran"
+        subtitle="Informasi ini ditampilkan kepada Owner saat akan mengunggah bukti transfer."
+        size="md"
+      >
+        <form onSubmit={handleSaveBilling} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Nama Bank / Metode Pembayaran
+            </label>
+            <input
+              type="text"
+              required
+              value={bBankName}
+              onChange={(e) => setBBankName(e.target.value)}
+              placeholder="Contoh: BCA / Mandiri / QRIS LavePOS"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Nomor Rekening / ID Pembayaran
+            </label>
+            <input
+              type="text"
+              required
+              value={bAccountNumber}
+              onChange={(e) => setBAccountNumber(e.target.value)}
+              placeholder="Contoh: 1234567890"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-mono font-bold outline-none focus:border-accent-500 focus:bg-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Atas Nama Pemilik Rekening
+            </label>
+            <input
+              type="text"
+              required
+              value={bAccountHolder}
+              onChange={(e) => setBAccountHolder(e.target.value)}
+              placeholder="Contoh: PT LavePOS Indonesia"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Gambar QRIS Pembayaran (Opsional)
+            </label>
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5">
+              {bQrisPreview ? (
+                <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-1">
+                  <img
+                    src={bQrisPreview}
+                    alt="Preview QRIS"
+                    className="h-full w-full object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBQrisFile(null);
+                      setBQrisPreview(null);
+                      setBQrisUrl(null);
+                    }}
+                    aria-label="Hapus gambar QRIS"
+                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-navy-900/80 text-white hover:bg-rose-600"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400">
+                  <QrCode className="h-7 w-7" />
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 text-xs">
+                <p className="font-semibold text-navy-900">
+                  {bQrisFile
+                    ? bQrisFile.name
+                    : bQrisPreview
+                    ? "Gambar QRIS terpasang"
+                    : "Belum ada gambar QRIS"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Format JPG, PNG, atau WebP · Maks. 4 MB. Tampil di modal
+                  pembayaran Owner.
+                </p>
+                <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-navy-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-navy-800">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  {bQrisPreview ? "Ganti Gambar QRIS" : "Upload Gambar QRIS"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleQrisFileSelect}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Instruksi Tambahan
+            </label>
+            <input
+              type="text"
+              value={bInstructions}
+              onChange={(e) => setBInstructions(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white"
+            />
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              disabled={savingBilling}
+              onClick={() => setBillingModalOpen(false)}
+              className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={savingBilling}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-bold text-white shadow-orange hover:bg-accent-600 disabled:opacity-60"
+            >
+              {savingBilling && <Loader2 className="h-4 w-4 animate-spin" />}
+              Simpan Info Bayar
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

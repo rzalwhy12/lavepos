@@ -14,6 +14,7 @@ import {
   Loader2,
   Mail,
   MessageCircle,
+  QrCode,
   ReceiptText,
   RefreshCw,
   Save,
@@ -1467,42 +1468,72 @@ export function SettingsClient({
               </span>
             </div>
 
-            <div className="mt-2.5 space-y-1 text-navy-900">
+            <div className="mt-2.5 space-y-2.5 text-navy-900">
               <p className="text-[11px] font-bold uppercase tracking-wide text-navy-500">
-                Rekening Tujuan Pembayaran
+                Metode Pembayaran (Transfer Bank / QRIS)
               </p>
-              <p className="font-bold">
-                {billingSettings?.bank_name ?? "Transfer Bank / QRIS"}
-              </p>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-mono text-sm font-extrabold text-navy-900">
-                  {billingSettings?.account_number ??
-                    `Konfirmasi ke Admin WA ${SUPPORT_WA_DISPLAY}`}
+
+              {/* Transfer Bank / Rekening */}
+              <div className="rounded-xl border border-navy-200/70 bg-white p-3 space-y-1">
+                <p className="font-bold text-navy-900">
+                  {billingSettings?.bank_name ?? "Transfer Bank / QRIS"}
                 </p>
-                {billingSettings?.account_number && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(
-                        billingSettings.account_number
-                      );
-                      toast.success("Nomor rekening disalin!");
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 ring-1 ring-slate-200 hover:bg-navy-100"
-                  >
-                    <Copy className="h-3 w-3" />
-                    Salin
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-mono text-sm font-extrabold text-navy-900">
+                    {billingSettings?.account_number ??
+                      `Konfirmasi ke Admin WA ${SUPPORT_WA_DISPLAY}`}
+                  </p>
+                  {billingSettings?.account_number && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          billingSettings.account_number
+                        );
+                        toast.success("Nomor rekening disalin!");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-navy-50 px-2.5 py-1 text-[11px] font-bold text-navy-800 ring-1 ring-navy-200 hover:bg-navy-100"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Salin
+                    </button>
+                  )}
+                </div>
+                <p className="text-slate-600">
+                  a.n.{" "}
+                  <strong>
+                    {billingSettings?.account_holder ?? "Admin LavePOS"}
+                  </strong>
+                </p>
               </div>
-              <p className="text-slate-600">
-                a.n.{" "}
-                <strong>
-                  {billingSettings?.account_holder ?? "Admin LavePOS"}
-                </strong>
-              </p>
+
+              {/* QRIS Image (bila diunggah oleh Super Admin) */}
+              {billingSettings?.qris_image_url && (
+                <div className="rounded-xl border border-navy-200/70 bg-white p-3 text-center">
+                  <p className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-navy-800">
+                    <QrCode className="h-3.5 w-3.5 text-accent-500" />
+                    Scan QRIS Pembayaran
+                  </p>
+                  <div className="mx-auto w-48 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5">
+                    <img
+                      src={billingSettings.qris_image_url}
+                      alt="QRIS Pembayaran LavePOS"
+                      className="h-auto w-full object-contain"
+                    />
+                  </div>
+                  <a
+                    href={billingSettings.qris_image_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-accent-600 hover:underline"
+                  >
+                    Buka / Simpan Gambar QRIS
+                  </a>
+                </div>
+              )}
+
               {billingSettings?.instructions && (
-                <p className="pt-1 text-[11px] leading-relaxed text-slate-500">
+                <p className="text-[11px] leading-relaxed text-slate-500">
                   {billingSettings.instructions}
                 </p>
               )}
