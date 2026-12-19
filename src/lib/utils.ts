@@ -1,0 +1,41 @@
+export function cn(...classes: (string | undefined | null | false)[]): string {
+  return classes.filter(Boolean).join(" ");
+}
+
+export function getReadableErrorMessage(
+  err: unknown,
+  fallback = "Terjadi kesalahan. Silakan coba lagi."
+): string {
+  if (!err) return fallback;
+  if (typeof err === "string") return err;
+  if (typeof err === "object" && "message" in err && typeof err.message === "string") {
+    const msg = err.message;
+    if (msg.includes("Invalid login credentials")) {
+      return "Email atau kata sandi tidak sesuai.";
+    }
+    if (msg.includes("User already registered")) {
+      return "Email ini sudah terdaftar. Silakan masuk.";
+    }
+    if (msg.includes("duplicate key") && msg.includes("idx_customers_tenant_phone")) {
+      return "Nomor WhatsApp ini sudah terdaftar di pelanggan lain.";
+    }
+    if (msg.includes("duplicate key") && msg.includes("idx_products_tenant_sku")) {
+      return "Kode SKU ini sudah dipakai oleh produk lain.";
+    }
+    if (msg.includes("duplicate key") && msg.includes("categories")) {
+      return "Nama kategori tersebut sudah ada.";
+    }
+    return msg;
+  }
+  return fallback;
+}
+
+export function getAppBaseUrl(): string {
+  if (typeof window !== "undefined") {
+    return window.location.origin;
+  }
+  return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(
+    /\/+$/,
+    ""
+  );
+}

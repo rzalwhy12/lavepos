@@ -1,0 +1,129 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #f4f6fa;
+    color: #0b1730;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  * {
+    border-color: #e2e8f0;
+  }
+
+  ::selection {
+    background-color: #ffedd5;
+    color: #9a3412;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+/* Auth Login <-> Register smooth transition animations */
+@keyframes authSlideFromRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes authSlideFromLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes authPopIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes authGentleFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+.auth-slide-right {
+  animation: authSlideFromRight 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-slide-left {
+  animation: authSlideFromLeft 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-pop-in {
+  animation: authPopIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.auth-float {
+  animation: authGentleFloat 4.2s ease-in-out infinite;
+}
+
+.auth-float-delayed {
+  animation: authGentleFloat 4.8s ease-in-out 0.9s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-slide-right,
+  .auth-slide-left,
+  .auth-pop-in,
+  .auth-float,
+  .auth-float-delayed {
+    animation: none !important;
+  }
+}
+
+/* Clean receipt printing */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-receipt {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 80mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+  }
+}
