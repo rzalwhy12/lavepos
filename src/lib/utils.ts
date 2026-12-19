@@ -25,6 +25,9 @@ export function getReadableErrorMessage(
     if (msg.includes("duplicate key") && msg.includes("categories")) {
       return "Nama kategori tersebut sudah ada.";
     }
+    if (msg.includes("onboarding_completed")) {
+      return "Kolom onboarding belum tersedia. Jalankan migrasi 0016_tenant_onboarding_completed.sql di Supabase SQL Editor terlebih dahulu.";
+    }
     return msg;
   }
   return fallback;

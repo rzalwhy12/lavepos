@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { normalizeWhatsAppNumber } from "@/lib/whatsapp";
 import { getReadableErrorMessage } from "@/lib/utils";
 import { useToast } from "@/components/ui/ToastProvider";
 import { AuthSplitLayout } from "@/components/auth/AuthSplitLayout";
@@ -20,15 +19,11 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [businessName, setBusinessName] = useState("");
-  const [businessPhone, setBusinessPhone] = useState("");
-  const [businessAddress, setBusinessAddress] = useState("");
   const [seedSample, setSeedSample] = useState(true);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [verifyPending, setVerifyPending] = useState(false);
-
-  const normalizedPhonePreview = normalizeWhatsAppNumber(businessPhone);
+  const [verifyPending] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,15 +60,15 @@ export default function RegisterPage() {
         if (signUpError) throw signUpError;
 
         // Jika session langsung aktif (Confirm email Supabase dimatikan),
-        // buat usaha terlebih dahulu agar data tidak hilang saat user nanti login.
+        // buat kerangka usaha awal; detail logo, alamat, WA & pajak diisi saat login pertama di /onboarding.
         if (signUpData.session) {
           const { error: onboardError } = await supabase.rpc(
             "create_tenant_onboarding",
             {
               p_business_name: businessName.trim(),
               p_owner_name: ownerName.trim() || "Pemilik",
-              p_business_phone: businessPhone.trim() || null,
-              p_business_address: businessAddress.trim() || null,
+              p_business_phone: null,
+              p_business_address: null,
               p_seed_sample: seedSample,
             }
           );
@@ -105,7 +100,7 @@ export default function RegisterPage() {
           return;
         }
 
-        // Arahkan langsung ke layar menunggu verifikasi email (tahan refresh!)
+        // Arahkan langsung ke layar menunggu verifikasi email
         router.replace(
           `/verify-email?sent=1&email=${encodeURIComponent(email.trim())}`
         );
@@ -118,19 +113,16 @@ export default function RegisterPage() {
         {
           p_business_name: businessName.trim(),
           p_owner_name: ownerName.trim() || "Pemilik",
-          p_business_phone: businessPhone.trim() || null,
-          p_business_address: businessAddress.trim() || null,
+          p_business_phone: null,
+          p_business_address: null,
           p_seed_sample: seedSample,
         }
       );
 
       if (onboardError) throw onboardError;
 
-      toast.success(
-        "Usaha berhasil dibuat!",
-        "Masa trial gratis 14 hari sudah aktif. Selamat berjualan!"
-      );
-      router.push("/pos");
+      toast.info("Lengkapi logo dan detail usaha Anda.");
+      router.push("/onboarding");
       router.refresh();
     } catch (err) {
       setErrorMsg(getReadableErrorMessage(err));
@@ -261,39 +253,6 @@ export default function RegisterPage() {
             </div>
           </div>
         )}
-
-        <div className="grid gap-3.5 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-navy-800">
-              No. WA Usaha (Opsional)
-            </label>
-            <input
-              type="tel"
-              value={businessPhone}
-              onChange={(e) => setBusinessPhone(e.target.value)}
-              placeholder="081234567890"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm tabular-nums outline-none transition placeholder:text-slate-400 focus:border-navy-600 focus:bg-white focus:ring-4 focus:ring-navy-500/10"
-            />
-            {normalizedPhonePreview && (
-              <p className="mt-1 text-[11px] font-medium tabular-nums text-accent-600">
-                Format WA: {normalizedPhonePreview}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-navy-800">
-              Alamat (Opsional)
-            </label>
-            <input
-              type="text"
-              value={businessAddress}
-              onChange={(e) => setBusinessAddress(e.target.value)}
-              placeholder="Jl. Merdeka No. 10"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-navy-600 focus:bg-white focus:ring-4 focus:ring-navy-500/10"
-            />
-          </div>
-        </div>
 
         <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-accent-200/80 bg-accent-50/60 p-3 transition hover:bg-accent-50">
           <input

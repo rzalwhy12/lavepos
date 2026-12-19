@@ -5,6 +5,7 @@ import { getSupabaseEnv } from "@/lib/supabase/env";
 type CookieToSet = { name: string; value: string; options: CookieOptions };
 
 const PROTECTED_PREFIXES = [
+  "/onboarding",
   "/pos",
   "/products",
   "/stock",

@@ -54,22 +54,42 @@ export default function LoginPage() {
         return;
       }
 
-      // Pastikan user sudah memiliki usaha (tenant); jika belum arahkan ke onboarding
+      // Pastikan user sudah memiliki usaha (tenant); jika belum arahkan ke pembuatan usaha,
+      // atau jika login pertama (onboarding_completed === false) arahkan ke /onboarding
+      let isFirstOnboarding = false;
       if (data.user) {
         const { data: membership } = await supabase
           .from("tenant_members")
-          .select("tenant_id")
+          .select("tenant_id, role, tenant:tenants(onboarding_completed)")
           .eq("user_id", data.user.id)
           .eq("is_active", true)
           .limit(1)
           .maybeSingle();
 
         if (!membership) {
-          toast.info("Selesaikan profil usaha Anda untuk mulai memakai LavePOS.");
+          toast.info("Selesaikan pembuatan usaha Anda untuk mulai memakai LavePOS.");
           router.push("/register?step=onboarding");
           router.refresh();
           return;
         }
+
+        const tenantObj = Array.isArray(membership.tenant)
+          ? membership.tenant[0]
+          : membership.tenant;
+        if (
+          membership.role === "owner" &&
+          tenantObj &&
+          (tenantObj as { onboarding_completed?: boolean }).onboarding_completed === false
+        ) {
+          isFirstOnboarding = true;
+        }
+      }
+
+      if (isFirstOnboarding) {
+        toast.info("Selamat datang! Lengkapi data & logo usaha Anda terlebih dahulu.");
+        router.push("/onboarding");
+        router.refresh();
+        return;
       }
 
       const nextPath = searchParams.get("next");
