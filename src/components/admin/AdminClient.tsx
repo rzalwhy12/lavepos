@@ -178,8 +178,44 @@ export function AdminClient({
   const [savingPlan, setSavingPlan] = useState(false);
 
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [deleteTenantTarget, setDeleteTenantTarget] =
+    useState<AdminTenantRow | null>(null);
+  const [deleteOrphanOwners, setDeleteOrphanOwners] = useState(false);
+  const [deletingTenant, setDeletingTenant] = useState(false);
+
   const isSuperAdmin =
     (platformMeta?.admin_role ?? "superadmin") === "superadmin";
+
+  const openDeleteTenantModal = (tenant: AdminTenantRow) => {
+    if (!isSuperAdmin) return;
+    setDeleteTenantTarget(tenant);
+    setDeleteOrphanOwners(false);
+  };
+
+  const handleConfirmDeleteTenant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || !deleteTenantTarget) return;
+
+    setDeletingTenant(true);
+    try {
+      const supabase = createClient();
+      const targetName = deleteTenantTarget.name;
+      const { error } = await supabase.rpc("admin_delete_tenant", {
+        p_tenant_id: deleteTenantTarget.id,
+        p_delete_orphan_owners: deleteOrphanOwners,
+      });
+      if (error) throw error;
+
+      toast.success(`Usaha "${targetName}" berhasil dihapus permanen`);
+      setDeleteTenantTarget(null);
+      await reloadOverview();
+      router.refresh();
+    } catch (err) {
+      toast.error("Gagal menghapus usaha", getReadableErrorMessage(err));
+    } finally {
+      setDeletingTenant(false);
+    }
+  };
 
   const handleDeleteUser = async (userId: string, email: string) => {
     if (!isSuperAdmin) return;
@@ -648,6 +684,17 @@ export function AdminClient({
                                   <Pencil className="h-3.5 w-3.5" />
                                   Edit
                                 </button>
+                                {isSuperAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDeleteTenantModal(t)}
+                                    title={`Hapus usaha ${t.name}`}
+                                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Hapus
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1244,6 +1291,95 @@ ON CONFLICT (user_id) DO NOTHING;`}
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* MODAL: Konfirmasi Hapus Usaha (Super Admin Only) */}
+      <Modal
+        open={Boolean(deleteTenantTarget)}
+        onClose={() => {
+          if (!deletingTenant) setDeleteTenantTarget(null);
+        }}
+        title={`Hapus Usaha · ${deleteTenantTarget?.name ?? ""}`}
+        subtitle="Tindakan ini bersifat permanen dan tidak dapat dibatalkan."
+        size="md"
+      >
+        {deleteTenantTarget && (
+          <form onSubmit={handleConfirmDeleteTenant} className="space-y-4">
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-4 text-xs leading-relaxed text-rose-900">
+              <p className="font-extrabold text-rose-800">
+                Seluruh data milik &ldquo;{deleteTenantTarget.name}&rdquo; (
+                <span className="font-mono">{deleteTenantTarget.slug}</span>)
+                akan dihapus permanen:
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-rose-800/90">
+                <li>
+                  <strong className="tabular-nums">
+                    {deleteTenantTarget.product_count}
+                  </strong>{" "}
+                  produk, stok bahan baku, dan resep HPP
+                </li>
+                <li>
+                  <strong className="tabular-nums">
+                    {deleteTenantTarget.tx_count}
+                  </strong>{" "}
+                  riwayat transaksi ({formatRupiah(deleteTenantTarget.gmv)}),
+                  shift, dan pengeluaran
+                </li>
+                <li>
+                  <strong className="tabular-nums">
+                    {deleteTenantTarget.customer_count}
+                  </strong>{" "}
+                  data pelanggan &amp;{" "}
+                  <strong className="tabular-nums">
+                    {deleteTenantTarget.member_count}
+                  </strong>{" "}
+                  keanggotaan tim beserta status langganannya
+                </li>
+              </ul>
+            </div>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+              <input
+                type="checkbox"
+                checked={deleteOrphanOwners}
+                onChange={(e) => setDeleteOrphanOwners(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+              />
+              <div>
+                <p className="font-bold text-navy-900">
+                  Sekaligus hapus akun Pemilik (owner) usaha ini
+                </p>
+                <p className="mt-0.5 text-slate-500">
+                  Hanya menghapus akun owner yang tidak memiliki usaha lain dan
+                  bukan Admin Developer.
+                </p>
+              </div>
+            </label>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingTenant}
+                onClick={() => setDeleteTenantTarget(null)}
+                className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={deletingTenant}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deletingTenant ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Trash2 className="h-4 w-4" />
+                )}
+                Ya, Hapus Usaha
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

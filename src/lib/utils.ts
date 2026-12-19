@@ -28,6 +28,9 @@ export function getReadableErrorMessage(
     if (msg.includes("onboarding_completed")) {
       return "Kolom onboarding belum tersedia. Jalankan migrasi 0016_tenant_onboarding_completed.sql di Supabase SQL Editor terlebih dahulu.";
     }
+    if (msg.includes("admin_delete_tenant")) {
+      return "Fungsi hapus usaha belum tersedia di database. Jalankan migrasi 0017_superadmin_delete_tenant.sql di Supabase SQL Editor terlebih dahulu.";
+    }
     return msg;
   }
   return fallback;
