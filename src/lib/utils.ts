@@ -31,6 +31,13 @@ export function getReadableErrorMessage(
     if (msg.includes("admin_delete_tenant")) {
       return "Fungsi hapus usaha belum tersedia di database. Jalankan migrasi 0017_superadmin_delete_tenant.sql di Supabase SQL Editor terlebih dahulu.";
     }
+    if (
+      msg.includes("submit_subscription_payment") ||
+      msg.includes("subscription_payments") ||
+      msg.includes("admin_review_subscription_payment")
+    ) {
+      return "Fitur konfirmasi pembayaran belum aktif di database. Jalankan migrasi 0019_subscription_payments.sql di Supabase SQL Editor terlebih dahulu.";
+    }
     return msg;
   }
   return fallback;

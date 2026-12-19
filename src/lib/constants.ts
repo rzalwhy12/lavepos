@@ -1,5 +1,18 @@
 import type { PaymentMethod } from "@/types/database";
 
+/**
+ * Nomor WhatsApp resmi Technical Support & Admin LavePOS (082327142922 -> 6282327142922)
+ */
+export const SUPPORT_WA_RAW = "082327142922";
+export const SUPPORT_WA_DISPLAY = "0823-2714-2922";
+export const SUPPORT_WA_E164 = "6282327142922";
+
+export function buildSupportWhatsAppUrl(message?: string): string {
+  const base = `https://wa.me/${SUPPORT_WA_E164}`;
+  if (!message || !message.trim()) return base;
+  return `${base}?text=${encodeURIComponent(message.trim())}`;
+}
+
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cash: "Tunai",
   qris: "QRIS",

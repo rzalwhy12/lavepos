@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   BarChart3,
   Boxes,
+  Headset,
   LogOut,
   Menu,
   Package,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { ActiveTenantContext } from "@/types/database";
+import { buildSupportWhatsAppUrl, SUPPORT_WA_DISPLAY } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { canAccessTenantRoute } from "@/lib/rbac";
 import { Badge } from "@/components/ui/Badge";
@@ -63,6 +65,10 @@ export function AppShell({
   );
   const visibleMobileTabs = MOBILE_TABS.filter((tab) =>
     canAccessTenantRoute(context.member.role, tab.href)
+  );
+
+  const supportWaUrl = buildSupportWhatsAppUrl(
+    `Halo Technical Support LavePOS, saya dari usaha "${context.tenant.name}" (${context.tenant.slug} · ${context.userEmail}) membutuhkan bantuan.`
   );
 
   const handleLogout = async () => {
@@ -181,11 +187,21 @@ export function AppShell({
             <p className="truncate text-xs text-navy-300">
               {ROLE_LABELS[context.member.role]} · {context.userEmail}
             </p>
+            <a
+              href={supportWaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Technical Support WA: ${SUPPORT_WA_DISPLAY}`}
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500 hover:border-emerald-500 hover:text-white"
+            >
+              <Headset className="h-3.5 w-3.5" />
+              Support WA · {SUPPORT_WA_DISPLAY}
+            </a>
             <button
               type="button"
               onClick={handleLogout}
               disabled={signingOut}
-              className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-navy-100 transition hover:bg-accent-500 hover:border-accent-500 hover:text-white disabled:opacity-50"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-navy-100 transition hover:bg-accent-500 hover:border-accent-500 hover:text-white disabled:opacity-50"
             >
               <LogOut className="h-3.5 w-3.5" />
               {signingOut ? "Keluar..." : "Keluar"}
@@ -267,6 +283,15 @@ export function AppShell({
                 </span>
                 {subscriptionBadge(true)}
               </div>
+              <a
+                href={supportWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500 hover:text-white"
+              >
+                <Headset className="h-4 w-4" />
+                Technical Support ({SUPPORT_WA_DISPLAY})
+              </a>
               <button
                 type="button"
                 onClick={handleLogout}

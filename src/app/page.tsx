@@ -673,7 +673,15 @@ export default async function HomePage() {
           <p className="text-xs text-slate-500">
             © {new Date().getFullYear()} LavePOS — Sistem Kasir &amp; Usaha Modern UMKM Indonesia.
           </p>
-          <div className="flex gap-5 text-xs font-semibold text-navy-700">
+          <div className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-navy-700">
+            <a
+              href="https://wa.me/6282327142922?text=Halo%20Technical%20Support%20LavePOS%2C%20saya%20ingin%20bertanya%20mengenai%20LavePOS."
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-700 hover:text-emerald-800"
+            >
+              Technical Support WA: 0823-2714-2922
+            </a>
             <Link href="/login" className="hover:text-accent-600">
               Masuk
             </Link>

@@ -4,17 +4,23 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
+  Clock,
   Copy,
+  CreditCard,
   Crown,
+  Eye,
+  Headset,
   ImagePlus,
   Loader2,
   Mail,
+  MessageCircle,
   ReceiptText,
   RefreshCw,
   Save,
   ShieldCheck,
   Store,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
@@ -24,16 +30,20 @@ import type {
   ActiveTenantContext,
   MemberRole,
   Plan,
+  PlatformBillingSettings,
+  SubscriptionPayment,
   TaxMode,
   TenantInvitation,
   TenantMember,
 } from "@/types/database";
-import { formatDateID, formatRupiah } from "@/lib/format";
+import { formatDateID, formatDateTimeID, formatRupiah } from "@/lib/format";
+import { buildSupportWhatsAppUrl, SUPPORT_WA_DISPLAY } from "@/lib/constants";
 import { calculateCheckoutTotals } from "@/lib/tax";
 import { normalizeWhatsAppNumber } from "@/lib/whatsapp";
 import { cn, getAppBaseUrl, getReadableErrorMessage } from "@/lib/utils";
 import { useToast } from "@/components/ui/ToastProvider";
 import { Badge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
 
 const ROLE_LABELS = {
   owner: "Pemilik",
@@ -46,11 +56,15 @@ export function SettingsClient({
   plans,
   members,
   initialInvitations = [],
+  billingSettings = null,
+  initialPayments = [],
 }: {
   context: ActiveTenantContext;
   plans: Plan[];
   members: TenantMember[];
   initialInvitations?: TenantInvitation[];
+  billingSettings?: PlatformBillingSettings | null;
+  initialPayments?: SubscriptionPayment[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -60,6 +74,155 @@ export function SettingsClient({
   const [invitations, setInvitations] =
     useState<TenantInvitation[]>(initialInvitations);
   const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
+
+  // Payment confirmation (Upload Bukti Transfer) state
+  const [payments, setPayments] =
+    useState<SubscriptionPayment[]>(initialPayments);
+  const [payModalOpen, setPayModalOpen] = useState(false);
+  const [payPlanId, setPayPlanId] = useState<string>(
+    context.subscription?.plan_id ?? plans[0]?.id ?? ""
+  );
+  const [payDuration, setPayDuration] = useState<1 | 3 | 6 | 12>(1);
+  const [paySenderBank, setPaySenderBank] = useState("");
+  const [paySenderName, setPaySenderName] = useState("");
+  const [payNotes, setPayNotes] = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofPreview, setProofPreview] = useState<string | null>(null);
+  const [submittingPay, setSubmittingPay] = useState(false);
+
+  // Proof viewer modal state
+  const [viewProofUrl, setViewProofUrl] = useState<string | null>(null);
+  const [loadingProofId, setLoadingProofId] = useState<string | null>(null);
+
+  const hasPendingPayment = payments.some((p) => p.status === "pending");
+  const selectedPayPlan =
+    plans.find((p) => p.id === payPlanId) ?? plans[0] ?? null;
+  const totalPayAmount = (selectedPayPlan?.price_monthly ?? 0) * payDuration;
+
+  const openPaymentModal = (planId?: string) => {
+    if (!isOwner) return;
+    if (planId) setPayPlanId(planId);
+    else if (!payPlanId && plans[0]) setPayPlanId(plans[0].id);
+    setPayModalOpen(true);
+  };
+
+  const handleProofFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast.error("Format file tidak didukung", "Gunakan JPG, PNG, atau WebP.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error("Ukuran gambar terlalu besar", "Maksimal 4 MB.");
+      e.target.value = "";
+      return;
+    }
+    setProofFile(file);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setProofPreview(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmitPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwner || !selectedPayPlan) return;
+    if (!proofFile) {
+      toast.error("Bukti transfer belum dipilih", "Unggah foto/screenshot bukti transfer terlebih dahulu.");
+      return;
+    }
+    if (paySenderName.trim().length < 2) {
+      toast.error("Nama pengirim wajib diisi.");
+      return;
+    }
+
+    setSubmittingPay(true);
+    try {
+      const supabase = createClient();
+      const ext = proofFile.name.split(".").pop()?.toLowerCase() || "jpg";
+      const safeExt = ["jpg", "jpeg", "png", "webp"].includes(ext) ? ext : "jpg";
+      const filePath = `${context.tenant.id}/proof-${Date.now()}.${safeExt}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("payment-proofs")
+        .upload(filePath, proofFile, {
+          cacheControl: "3600",
+          upsert: false,
+          contentType: proofFile.type,
+        });
+
+      if (uploadError) {
+        throw new Error(
+          uploadError.message.includes("Bucket not found")
+            ? "Bucket bukti transfer belum tersedia. Jalankan migrasi 0019_subscription_payments.sql di Supabase SQL Editor."
+            : `Gagal mengunggah bukti transfer: ${uploadError.message}`
+        );
+      }
+
+      const { error: rpcError } = await supabase.rpc(
+        "submit_subscription_payment",
+        {
+          p_tenant_id: context.tenant.id,
+          p_plan_id: selectedPayPlan.id,
+          p_duration_months: payDuration,
+          p_sender_name: paySenderName.trim(),
+          p_sender_bank: paySenderBank.trim() || null,
+          p_proof_path: filePath,
+          p_notes: payNotes.trim() || null,
+        }
+      );
+
+      if (rpcError) throw rpcError;
+
+      const { data: refreshed } = await supabase
+        .from("subscription_payments")
+        .select("*, plans(id, name, code)")
+        .eq("tenant_id", context.tenant.id)
+        .order("created_at", { ascending: false })
+        .limit(20);
+
+      if (refreshed) {
+        setPayments(refreshed as SubscriptionPayment[]);
+      }
+
+      toast.success(
+        "Konfirmasi pembayaran terkirim!",
+        "Super Admin akan memverifikasi bukti transfer dan mengaktifkan paket Anda."
+      );
+      setPayModalOpen(false);
+      setProofFile(null);
+      setProofPreview(null);
+      setPayNotes("");
+      router.refresh();
+    } catch (err) {
+      toast.error(
+        "Gagal mengirim konfirmasi pembayaran",
+        getReadableErrorMessage(err)
+      );
+    } finally {
+      setSubmittingPay(false);
+    }
+  };
+
+  const handleOpenProof = async (payment: SubscriptionPayment) => {
+    setLoadingProofId(payment.id);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.storage
+        .from("payment-proofs")
+        .createSignedUrl(payment.proof_path, 3600);
+      if (error || !data?.signedUrl) throw error || new Error("Gagal memuat gambar.");
+      setViewProofUrl(data.signedUrl);
+    } catch (err) {
+      toast.error("Tidak dapat membuka bukti transfer", getReadableErrorMessage(err));
+    } finally {
+      setLoadingProofId(null);
+    }
+  };
 
   // Add / Invite Member form state
   const [inviteEmail, setInviteEmail] = useState("");
@@ -543,17 +706,44 @@ export function SettingsClient({
             </div>
           </div>
 
-          <a
-            href={`https://wa.me/6281234567890?text=${encodeURIComponent(
-              `Halo Admin LavePOS, saya ingin perpanjang/upgrade langganan usaha "${context.tenant.name}" (${context.tenant.slug}).`
-            )}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 rounded-xl bg-accent-500 px-4 py-2.5 text-xs font-bold text-white shadow-orange hover:bg-accent-600"
-          >
-            Perpanjang / Upgrade via WA
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            {isOwner && (
+              <button
+                type="button"
+                disabled={hasPendingPayment}
+                onClick={() => openPaymentModal(sub?.plan_id)}
+                className="inline-flex items-center gap-2 rounded-xl bg-accent-500 px-4 py-2.5 text-xs font-bold text-white shadow-orange transition hover:bg-accent-600 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {hasPendingPayment
+                  ? "Menunggu Verifikasi Admin"
+                  : "Konfirmasi Pembayaran"}
+              </button>
+            )}
+            <a
+              href={buildSupportWhatsAppUrl(
+                `Halo Technical Support LavePOS, saya dari usaha "${context.tenant.name}" (${context.tenant.slug}) ingin bertanya mengenai langganan.`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              Admin WA · {SUPPORT_WA_DISPLAY}
+            </a>
+          </div>
         </div>
+
+        {hasPendingPayment && (
+          <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs font-medium text-amber-900">
+            <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              Bukti transfer Anda sedang menunggu verifikasi{" "}
+              <strong>Super Admin</strong>. Paket akan otomatis aktif begitu
+              disetujui.
+            </span>
+          </div>
+        )}
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           {plans.map((plan) => {
@@ -562,38 +752,123 @@ export function SettingsClient({
               <div
                 key={plan.id}
                 className={cn(
-                  "rounded-2xl border p-4",
+                  "flex flex-col justify-between rounded-2xl border p-4",
                   isCurrent
                     ? "border-accent-300 bg-accent-50/40"
                     : "border-slate-200 bg-slate-50/40"
                 )}
               >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-navy-900">
-                    {plan.name}
-                  </h3>
-                  {isCurrent && <Badge variant="orange">Paket Saat Ini</Badge>}
+                <div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-navy-900">
+                      {plan.name}
+                    </h3>
+                    {isCurrent && <Badge variant="orange">Paket Saat Ini</Badge>}
+                  </div>
+                  <p className="mt-1 text-lg font-extrabold tabular-nums text-navy-900">
+                    {formatRupiah(plan.price_monthly)}
+                    <span className="text-xs font-medium text-slate-500">
+                      {" "}
+                      / bulan
+                    </span>
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">{plan.description}</p>
+                  <ul className="mt-3 space-y-1.5 text-xs text-slate-600">
+                    {(plan.features ?? []).map((feat) => (
+                      <li key={feat} className="flex items-start gap-1.5">
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-500" />
+                        <span>{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <p className="mt-1 text-lg font-extrabold tabular-nums text-navy-900">
-                  {formatRupiah(plan.price_monthly)}
-                  <span className="text-xs font-medium text-slate-500">
-                    {" "}
-                    / bulan
-                  </span>
-                </p>
-                <p className="mt-1 text-xs text-slate-500">{plan.description}</p>
-                <ul className="mt-3 space-y-1.5 text-xs text-slate-600">
-                  {(plan.features ?? []).map((feat) => (
-                    <li key={feat} className="flex items-start gap-1.5">
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-500" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
+
+                {isOwner && (
+                  <button
+                    type="button"
+                    disabled={hasPendingPayment}
+                    onClick={() => openPaymentModal(plan.id)}
+                    className={cn(
+                      "mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50",
+                      isCurrent
+                        ? "bg-accent-500 text-white shadow-orange hover:bg-accent-600"
+                        : "bg-navy-900 text-white hover:bg-navy-800"
+                    )}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {isCurrent
+                      ? "Perpanjang & Upload Bukti Transfer"
+                      : `Pilih ${plan.name} & Upload Bukti`}
+                  </button>
+                )}
               </div>
             );
           })}
         </div>
+
+        {/* Riwayat Konfirmasi Pembayaran */}
+        {payments.length > 0 && (
+          <div className="mt-5 border-t border-slate-100 pt-4">
+            <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+              <CreditCard className="h-3.5 w-3.5 text-accent-500" />
+              Riwayat Konfirmasi Pembayaran ({payments.length})
+            </h3>
+            <div className="space-y-2">
+              {payments.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-navy-900">
+                        Paket {p.plans?.name ?? "Langganan"} ·{" "}
+                        {p.duration_months} Bulan
+                      </span>
+                      <span className="font-extrabold tabular-nums text-accent-600">
+                        ({formatRupiah(p.amount)})
+                      </span>
+                      {p.status === "pending" ? (
+                        <Badge variant="orange">Menunggu Verifikasi</Badge>
+                      ) : p.status === "approved" ? (
+                        <Badge variant="emerald">Disetujui</Badge>
+                      ) : (
+                        <Badge variant="rose">Ditolak</Badge>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Pengirim:{" "}
+                      <strong>
+                        {p.sender_bank ? `${p.sender_bank} - ` : ""}
+                        {p.sender_name}
+                      </strong>{" "}
+                      · Dikirim {formatDateTimeID(p.created_at)}
+                    </p>
+                    {p.admin_note && (
+                      <p className="mt-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-navy-800 ring-1 ring-slate-200">
+                        Catatan Admin: {p.admin_note}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={loadingProofId === p.id}
+                    onClick={() => handleOpenProof(p)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-navy-800 hover:bg-navy-50"
+                  >
+                    {loadingProofId === p.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Eye className="h-3 w-3" />
+                    )}
+                    Bukti Transfer
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Profile & Tax Form */}
@@ -1098,6 +1373,316 @@ export function SettingsClient({
           </div>
         )}
       </section>
+
+      {/* Kartu Bantuan & Technical Support WhatsApp */}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-navy-800 bg-gradient-to-br from-navy-900 to-navy-800 p-5 text-white shadow-card sm:p-6">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30">
+            <Headset className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-extrabold text-white">
+              Butuh Bantuan / Technical Support?
+            </h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-navy-200">
+              Kendala teknis aplikasi, printer struk, atau pertanyaan konfirmasi
+              pembayaran? Hubungi Admin LavePOS via WhatsApp{" "}
+              <strong className="tabular-nums text-white">
+                {SUPPORT_WA_DISPLAY}
+              </strong>
+              .
+            </p>
+          </div>
+        </div>
+        <a
+          href={buildSupportWhatsAppUrl(
+            `Halo Technical Support LavePOS, saya dari usaha "${context.tenant.name}" (${context.tenant.slug} · ${context.userEmail}) membutuhkan bantuan teknis.`
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-600"
+        >
+          <MessageCircle className="h-4 w-4" />
+          Hubungi WA {SUPPORT_WA_DISPLAY}
+        </a>
+      </section>
+
+      {/* MODAL: Konfirmasi Pembayaran & Upload Bukti Transfer */}
+      <Modal
+        open={payModalOpen}
+        onClose={() => {
+          if (!submittingPay) setPayModalOpen(false);
+        }}
+        title="Konfirmasi Pembayaran Langganan"
+        subtitle="Pilih paket & durasi, transfer sesuai tagihan, lalu unggah bukti transfer Anda."
+        size="md"
+      >
+        <form onSubmit={handleSubmitPayment} className="space-y-4">
+          {/* Pilihan Paket & Durasi */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Pilih Paket
+              </label>
+              <select
+                value={payPlanId}
+                onChange={(e) => setPayPlanId(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-navy-900 outline-none focus:border-accent-500 focus:bg-white"
+              >
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — {formatRupiah(p.price_monthly)}/bln
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Durasi Langganan
+              </label>
+              <select
+                value={payDuration}
+                onChange={(e) =>
+                  setPayDuration(Number(e.target.value) as 1 | 3 | 6 | 12)
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-navy-900 outline-none focus:border-accent-500 focus:bg-white"
+              >
+                <option value={1}>1 Bulan</option>
+                <option value={3}>3 Bulan</option>
+                <option value={6}>6 Bulan</option>
+                <option value={12}>12 Bulan (1 Tahun)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Info Rekening Tujuan & Total Tagihan */}
+          <div className="rounded-2xl border border-navy-200 bg-navy-50/70 p-4 text-xs">
+            <div className="flex items-center justify-between border-b border-navy-200/70 pb-2.5">
+              <span className="font-semibold text-navy-700">
+                Total Nominal Transfer
+              </span>
+              <span className="text-lg font-extrabold tabular-nums text-accent-600">
+                {formatRupiah(totalPayAmount)}
+              </span>
+            </div>
+
+            <div className="mt-2.5 space-y-1 text-navy-900">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-navy-500">
+                Rekening Tujuan Pembayaran
+              </p>
+              <p className="font-bold">
+                {billingSettings?.bank_name ?? "Transfer Bank / QRIS"}
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-mono text-sm font-extrabold text-navy-900">
+                  {billingSettings?.account_number ??
+                    `Konfirmasi ke Admin WA ${SUPPORT_WA_DISPLAY}`}
+                </p>
+                {billingSettings?.account_number && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(
+                        billingSettings.account_number
+                      );
+                      toast.success("Nomor rekening disalin!");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 ring-1 ring-slate-200 hover:bg-navy-100"
+                  >
+                    <Copy className="h-3 w-3" />
+                    Salin
+                  </button>
+                )}
+              </div>
+              <p className="text-slate-600">
+                a.n.{" "}
+                <strong>
+                  {billingSettings?.account_holder ?? "Admin LavePOS"}
+                </strong>
+              </p>
+              {billingSettings?.instructions && (
+                <p className="pt-1 text-[11px] leading-relaxed text-slate-500">
+                  {billingSettings.instructions}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Data Pengirim */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Bank / Metode Pengirim
+              </label>
+              <input
+                type="text"
+                required
+                value={paySenderBank}
+                onChange={(e) => setPaySenderBank(e.target.value)}
+                placeholder="Contoh: BCA / Mandiri / QRIS"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Nama Pemilik Rekening Pengirim
+              </label>
+              <input
+                type="text"
+                required
+                value={paySenderName}
+                onChange={(e) => setPaySenderName(e.target.value)}
+                placeholder="Contoh: Budi Santoso"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white"
+              />
+            </div>
+          </div>
+
+          {/* Upload Bukti Transfer */}
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Upload Foto / Screenshot Bukti Transfer
+            </label>
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5">
+              {proofPreview ? (
+                <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <img
+                    src={proofPreview}
+                    alt="Preview bukti transfer"
+                    className="h-full w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProofFile(null);
+                      setProofPreview(null);
+                    }}
+                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-navy-900/80 text-white hover:bg-rose-600"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400">
+                  <Upload className="h-6 w-6" />
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 text-xs">
+                <p className="font-semibold text-navy-900">
+                  {proofFile ? proofFile.name : "Belum ada gambar dipilih"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Format JPG, PNG, atau WebP · Maks. 4 MB
+                </p>
+                <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-navy-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-navy-800">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  {proofFile ? "Ganti Bukti Transfer" : "Pilih Gambar Bukti"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleProofFileSelect}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Catatan Tambahan (Opsional)
+            </label>
+            <input
+              type="text"
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+              placeholder="Contoh: Pembayaran paket Pro 1 bulan"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-accent-500 focus:bg-white"
+            />
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl bg-emerald-50/80 px-3 py-2 text-[11px] text-emerald-900">
+            <span>Butuh bantuan pembayaran?</span>
+            <a
+              href={buildSupportWhatsAppUrl(
+                `Halo Admin LavePOS, saya ingin konfirmasi pembayaran paket ${
+                  selectedPayPlan?.name ?? ""
+                } (${payDuration} bulan - ${formatRupiah(
+                  totalPayAmount
+                )}) untuk usaha "${context.tenant.name}".`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-bold text-emerald-700 underline hover:text-emerald-800"
+            >
+              Chat WA {SUPPORT_WA_DISPLAY}
+            </a>
+          </div>
+
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              disabled={submittingPay}
+              onClick={() => setPayModalOpen(false)}
+              className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={submittingPay}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-bold text-white shadow-orange hover:bg-accent-600 disabled:opacity-60"
+            >
+              {submittingPay ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+              Kirim Konfirmasi
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* MODAL: Preview Bukti Transfer */}
+      <Modal
+        open={Boolean(viewProofUrl)}
+        onClose={() => setViewProofUrl(null)}
+        title="Bukti Transfer Pembayaran"
+        size="md"
+      >
+        {viewProofUrl && (
+          <div className="space-y-3">
+            <div className="max-h-[65vh] overflow-auto rounded-2xl border border-slate-200 bg-slate-50 p-2">
+              <img
+                src={viewProofUrl}
+                alt="Bukti transfer"
+                className="mx-auto max-h-[60vh] w-auto rounded-xl object-contain"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <a
+                href={viewProofUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl bg-navy-900 px-4 py-2 text-xs font-bold text-white hover:bg-navy-800"
+              >
+                Buka Ukuran Penuh
+              </a>
+              <button
+                type="button"
+                onClick={() => setViewProofUrl(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

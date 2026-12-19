@@ -340,3 +340,36 @@ export interface ActiveTenantContext {
   subscriptionDaysLeft: number | null;
   isGracePeriod: boolean;
 }
+
+export type SubscriptionPaymentStatus = "pending" | "approved" | "rejected";
+
+export interface PlatformBillingSettings {
+  id: number;
+  bank_name: string;
+  account_number: string;
+  account_holder: string;
+  instructions: string;
+  support_whatsapp: string;
+  updated_at: string;
+}
+
+export interface SubscriptionPayment {
+  id: string;
+  tenant_id: string;
+  plan_id: string;
+  duration_months: 1 | 3 | 6 | 12;
+  amount: number;
+  sender_name: string;
+  sender_bank: string | null;
+  proof_path: string;
+  notes: string | null;
+  status: SubscriptionPaymentStatus;
+  submitted_by: string | null;
+  submitted_email: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  admin_note: string | null;
+  created_at: string;
+  updated_at: string;
+  plans?: { id?: string; name: string; code: string } | null;
+}
