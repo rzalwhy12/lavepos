@@ -107,6 +107,7 @@ export default function LoginPage() {
   };
 
   const isJustVerified = searchParams.get("verified") === "1";
+  const isJustReset = searchParams.get("reset") === "1";
 
   return (
     <AuthSplitLayout
@@ -128,6 +129,12 @@ export default function LoginPage() {
       {isJustVerified && !errorMsg && (
         <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
           Email Anda berhasil diverifikasi! Silakan masuk untuk melanjutkan.
+        </div>
+      )}
+
+      {isJustReset && !errorMsg && (
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+          Kata sandi berhasil diperbarui! Silakan masuk dengan kata sandi baru Anda.
         </div>
       )}
 
@@ -158,12 +165,24 @@ export default function LoginPage() {
         </div>
 
         <div>
-          <label
-            htmlFor="password"
-            className="mb-1.5 block text-xs font-semibold text-navy-800"
-          >
-            Kata Sandi
-          </label>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label
+              htmlFor="password"
+              className="block text-xs font-semibold text-navy-800"
+            >
+              Kata Sandi
+            </label>
+            <Link
+              href={
+                email.trim()
+                  ? `/forgot-password?email=${encodeURIComponent(email.trim())}`
+                  : "/forgot-password"
+              }
+              className="text-xs font-bold text-accent-600 transition hover:text-accent-700"
+            >
+              Lupa kata sandi?
+            </Link>
+          </div>
           <div className="relative">
             <input
               id="password"

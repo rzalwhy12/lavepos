@@ -127,12 +127,24 @@ export default function AdminLoginPage() {
             </div>
 
             <div>
-              <label
-                htmlFor="admin-password"
-                className="mb-1.5 block text-xs font-semibold text-navy-800"
-              >
-                Kata Sandi
-              </label>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label
+                  htmlFor="admin-password"
+                  className="block text-xs font-semibold text-navy-800"
+                >
+                  Kata Sandi
+                </label>
+                <Link
+                  href={
+                    email.trim()
+                      ? `/forgot-password?email=${encodeURIComponent(email.trim())}`
+                      : "/forgot-password"
+                  }
+                  className="text-xs font-bold text-accent-600 transition hover:text-accent-700"
+                >
+                  Lupa kata sandi?
+                </Link>
+              </div>
               <div className="relative">
                 <input
                   id="admin-password"
