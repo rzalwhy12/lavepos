@@ -75,6 +75,7 @@ import { cn, getAppBaseUrl, getReadableErrorMessage } from "@/lib/utils";
 import { useToast } from "@/components/ui/ToastProvider";
 import { Modal } from "@/components/ui/Modal";
 import { Badge, StockStatusBadge } from "@/components/ui/Badge";
+import { MenuQrModal } from "@/components/storefront/MenuQrModal";
 
 interface CartItem {
   product: Product;
@@ -149,6 +150,7 @@ export function PosClient({
   const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
   const [activeOnlineOrder, setActiveOnlineOrder] =
     useState<OnlineOrder | null>(null);
+  const [menuQrModalOpen, setMenuQrModalOpen] = useState(false);
 
   const storefrontUrl = `${getAppBaseUrl()}/menu/${tenant.slug}`;
 
@@ -1918,6 +1920,14 @@ export function PosClient({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                onClick={() => setMenuQrModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-accent-500 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-accent-600"
+              >
+                <QrCode className="h-3 w-3" />
+                QR Menu
+              </button>
+              <button
+                type="button"
                 onClick={handleCopyMenuLink}
                 className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-navy-800"
               >
@@ -2039,6 +2049,17 @@ export function PosClient({
           )}
         </div>
       </Modal>
+
+      {/* QR / Barcode Katalog Menu Modal */}
+      <MenuQrModal
+        open={menuQrModalOpen}
+        onClose={() => setMenuQrModalOpen(false)}
+        businessName={tenant.name}
+        businessSlug={tenant.slug}
+        businessAddress={tenant.address}
+        businessLogoUrl={tenant.logo_url}
+        menuUrl={storefrontUrl}
+      />
     </div>
   );
 }

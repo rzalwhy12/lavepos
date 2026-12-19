@@ -4,21 +4,26 @@ import {
   ArrowRight,
   BarChart3,
   Boxes,
+  Calculator,
   Check,
   CheckCircle2,
   ChevronDown,
   Coffee,
   FileText,
-  Image as ImageIcon,
+  Headset,
+  Link2,
   MessageCircle,
   Printer,
+  QrCode,
   ReceiptText,
   Scissors,
   ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Store,
   TrendingUp,
+  UserCog,
   Users,
   Utensils,
   Zap,
@@ -26,23 +31,35 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { getSupabaseEnv } from "@/lib/supabase/env";
 import { formatRupiah } from "@/lib/format";
+import { buildSupportWhatsAppUrl, SUPPORT_WA_DISPLAY } from "@/lib/constants";
 import type { Plan } from "@/types/database";
 
-const FALLBACK_PLANS: Pick<
+type LandingPlan = Pick<
   Plan,
-  "code" | "name" | "description" | "price_monthly" | "features"
->[] = [
+  | "code"
+  | "name"
+  | "description"
+  | "price_monthly"
+  | "max_products"
+  | "max_members"
+  | "features"
+>;
+
+const FALLBACK_PLANS: LandingPlan[] = [
   {
     code: "starter",
     name: "Starter",
     description: "Cocok untuk UMKM, kedai kopi, laundry, atau toko baru.",
     price_monthly: 49000,
+    max_products: 200,
+    max_members: 3,
     features: [
-      "Kasir 3-tap checkout & shift kasir",
-      "Nota digital WA + kirim foto nota PNG",
-      "Cetak langsung Thermal 58/80mm & A4",
-      "Manajemen stok & peringatan menipis",
-      "Pajak sederhana & laporan laba bersih",
+      "Maksimal 200 barang/menu & 3 akun karyawan",
+      "Kasir cepat 3 ketukan, rekap laci & cetak struk",
+      "Kirim nota digital & foto struk ke WA pembeli",
+      "Stok otomatis & hitung modal resep per porsi",
+      "Link & QR katalog toko, QRIS & rekening sendiri",
+      "Pajak usaha, laporan untung bersih PDF & Excel",
     ],
   },
   {
@@ -50,12 +67,15 @@ const FALLBACK_PLANS: Pick<
     name: "Pro",
     description: "Untuk usaha berkembang dengan produk dan tim lebih banyak.",
     price_monthly: 99000,
+    max_products: null,
+    max_members: 15,
     features: [
-      "Produk tanpa batas + upload foto menu",
-      "Hingga 15 akun kasir & admin",
-      "CRM pelanggan, tag & riwayat belanja",
-      "Logo usaha tampil di sidebar & nota",
-      "Ekspor CSV harian & transaksi lengkap",
+      "Barang & foto menu tanpa batas",
+      "Hingga 15 akun karyawan (Pemilik, Admin, Kasir)",
+      "Link & QR katalog toko, QRIS & rekening sendiri",
+      "Catat pelanggan setia & riwayat belanja lengkap",
+      "Laporan untung bersih, cetak PDF & unduh Excel",
+      "Bantuan admin WA lebih diprioritaskan",
     ],
   },
 ];
@@ -69,31 +89,206 @@ const BUSINESS_TYPES = [
   { label: "Jasa & Laundry", icon: Sparkles },
 ];
 
+const ALL_FEATURES = [
+  {
+    icon: Zap,
+    category: "Kasir Cepat",
+    title: "Kasir Super Cepat & Anti Antre",
+    desc: "Cari barang dalam sekejap, kasih diskon sekali ketuk, tombol uang pas biar nggak salah hitung kembalian, plus rekap uang laci saat buka/tutup kasir.",
+  },
+  {
+    icon: Printer,
+    category: "Cetak Struk",
+    title: "Cetak Struk Rapi Berlogo Toko",
+    desc: "Tinggal pilih kertas struk kecil (58mm/80mm) atau kertas A4—langsung tercetak rapi pakai logo usaha Anda tanpa ribet buka halaman baru.",
+  },
+  {
+    icon: MessageCircle,
+    category: "Nota WA",
+    title: "Kirim Struk & Foto Nota ke WA",
+    desc: "Nggak punya printer? Tenang! Kirim rincian belanja beserta foto struk yang rapi dan link nota langsung ke WhatsApp pembeli.",
+  },
+  {
+    icon: QrCode,
+    category: "Pembayaran",
+    title: "Bayar Pakai QRIS & Rekening Sendiri",
+    desc: "Cukup pasang foto QRIS dan nomor rekening usaha sekali saja. Tiap pembeli mau bayar non-tunai, QRIS layar besar & nomor rekening langsung muncul di kasir.",
+  },
+  {
+    icon: Link2,
+    category: "Pesan Online",
+    title: "Link & QR Katalog Toko (Pesan dari HP)",
+    desc: "Bagikan 1 link ke WhatsApp/IG atau unduh & cetak poster barcode (QR) untuk ditempel di meja. Pembeli tinggal scan, pilih menu, lalu pesanan masuk ke kasir.",
+  },
+  {
+    icon: Boxes,
+    category: "Stok Otomatis",
+    title: "Stok Barang & Bahan Selalu Terpantau",
+    desc: "Stok langsung berkurang tiap ada yang laku. Beli bahan per kilo atau liter otomatis dihitung per gram/ml, lengkap dengan tanda saat stok hampir habis.",
+  },
+  {
+    icon: Calculator,
+    category: "Hitung Modal",
+    title: "Hitung Modal & Untung Otomatis",
+    desc: "Bisa isi modal barang langsung atau pakai takaran resep per porsi. Sebelum jualan, Anda langsung tahu berapa modal dan perkiraan untungnya.",
+  },
+  {
+    icon: ReceiptText,
+    category: "Pajak Usaha",
+    title: "Pajak Usaha Tinggal Aktifkan",
+    desc: "Mau pakai pajak resto/PB1 atau PPN? Tinggal nyalakan dan atur persennya—bisa ditambahkan di akhir atau sudah masuk di harga jual.",
+  },
+  {
+    icon: BarChart3,
+    category: "Laporan",
+    title: "Tahu Untung Bersih, Cetak PDF & Excel",
+    desc: "Catat semua biaya harian (listrik, sewa, gaji) dan lihat uang masuk, modal, sampai untung bersih tiap hari. Bisa dicetak jadi PDF atau unduh ke Excel.",
+  },
+  {
+    icon: Users,
+    category: "Pelanggan",
+    title: "Catat Pelanggan Setia Otomatis",
+    desc: "Simpan nama & nomor WA pembeli langsung dari kasir. Lihat siapa pelanggan paling sering belanja supaya gampang kasih promo atau kirim nota.",
+  },
+  {
+    icon: UserCog,
+    category: "Karyawan",
+    title: "Bagi Tugas Karyawan Lebih Aman",
+    desc: "Tambah akun untuk Admin atau Kasir dengan mudah. Kasir fokus melayani jualan, sementara laporan untung dan pengaturan toko hanya bisa dilihat pemilik.",
+  },
+  {
+    icon: Smartphone,
+    category: "Praktis",
+    title: "Pasang di HP & Bantuan Admin WA",
+    desc: "Pasang LavePOS di layar utama HP, tablet, atau laptop biar buka kasir makin cepat. Kalau butuh bantuan, tinggal chat admin kami di WhatsApp.",
+  },
+];
+
 const FAQS = [
   {
     q: "Apakah benar bisa coba gratis 14 hari tanpa kartu kredit?",
-    a: "Ya! Saat mendaftar usaha baru di LavePOS, masa trial gratis 14 hari langsung aktif. Anda juga bisa memilih otomatis mengisi contoh produk agar bisa langsung mencoba kasir.",
+    a: "Ya! Saat mendaftar usaha baru di LavePOS, masa trial gratis 14 hari langsung aktif. Setelah login pertama, Anda cukup melengkapi logo & profil usaha, dan bisa langsung mencoba transaksi.",
+  },
+  {
+    q: "Bagaimana cara kerja Link & QR Katalog Toko (Pesan dari HP)?",
+    a: "Setiap usaha otomatis punya 1 link katalog dan poster QR (barcode) yang bisa langsung diunduh atau dicetak untuk diletakkan di meja. Pembeli tinggal scan dari kamera HP atau klik link di WA/Instagram, pilih barang, lihat QRIS/rekening toko Anda, lalu kirim pesanan yang otomatis masuk ke layar kasir.",
   },
   {
     q: "Printer apa saja yang didukung LavePOS?",
     a: "LavePOS mendukung cetak langsung tanpa membuka tab baru ke printer Thermal 58mm, Thermal 80mm, maupun kertas A4. Anda tinggal memilih ukuran kertas di modal pembayaran.",
   },
   {
-    q: "Bagaimana cara kerja kirim foto nota lewat WhatsApp?",
-    a: "Di HP, tombol Kirim WA + Foto langsung melampirkan foto nota PNG tajam dan teks ringkasan ke WhatsApp. Di laptop/desktop, gambar otomatis disalin & diunduh sehingga Anda tinggal tekan Ctrl+V di WhatsApp Web.",
+    q: "Bagaimana cara menghitung modal (HPP) otomatis dari bahan baku?",
+    a: "Masukkan bahan baku di halaman Stok (beli per kg atau liter otomatis dihitung ke gram/ml, dan harga rata-ratanya ikut diperbarui jika harga belanja berubah). Saat menambah menu di halaman Produk, pilih mode Komposisi / Resep lalu isi takaran per porsi untuk melihat total modal & perkiraan untung secara otomatis.",
   },
   {
-    q: "Bisa dipakai di HP, tablet, dan laptop sekaligus?",
-    a: "Tentu. Tampilan LavePOS otomatis menyesuaikan: split-screen katalog & keranjang di tablet/laptop, serta tombol keranjang melayang dengan bottom sheet yang nyaman di layar HP.",
+    q: "Apakah laporan keuangan bisa dicetak ke PDF dan ekspor CSV?",
+    a: "Bisa! Pada halaman Laporan Keuangan, Anda bisa memilih rentang tanggal (Hari Ini, 7/30/90 hari, atau kustom), lalu menekan tombol 'Cetak PDF' (format A4 rapi), 'CSV Harian', atau 'CSV Transaksi'.",
+  },
+  {
+    q: "Bagaimana cara kerja kirim foto nota lewat WhatsApp?",
+    a: "Di HP, tombol Kirim WA + Foto langsung melampirkan gambar struk dan teks ringkasan ke WhatsApp pembeli. Di laptop/komputer, gambar otomatis disalin & diunduh sehingga Anda tinggal tekan Ctrl+V di WhatsApp Web.",
   },
   {
     q: "Apakah data usaha saya aman dari usaha lain?",
-    a: "Sangat aman. Setiap tabel dilindungi Row-Level Security (RLS) PostgreSQL berbasis tenant dan role (Pemilik, Admin, Kasir). Seluruh perhitungan transaksi dan pajak dilakukan di server.",
+    a: "Sangat aman. Data penjualan, stok, dan keuangan toko Anda tersimpan aman serta terpisah sepenuhnya dari toko lain. Anda juga bisa mengatur apa saja yang boleh diakses oleh Admin dan Kasir.",
+  },
+];
+
+type ComparisonRow =
+  | {
+    type: "bool";
+    label: string;
+    hint?: string;
+  }
+  | {
+    type: "custom";
+    label: string;
+    hint?: string;
+    render: (plan: LandingPlan) => string;
+  };
+
+const COMPARISON_ROWS: ComparisonRow[] = [
+  {
+    type: "custom",
+    label: "Harga Langganan Bulanan",
+    render: (plan) => `${formatRupiah(plan.price_monthly)} / bln`,
+  },
+  {
+    type: "custom",
+    label: "Kapasitas Produk / Menu",
+    hint: "Jumlah item aktif yang bisa dijual",
+    render: (plan) =>
+      plan.max_products !== null && plan.max_products !== undefined
+        ? `Maks. ${plan.max_products} produk`
+        : "Tanpa batas (∞)",
+  },
+  {
+    type: "custom",
+    label: "Jumlah Akun Tim (Owner, Admin, Kasir)",
+    hint: "Kelola shift & batasi akses per role",
+    render: (plan) =>
+      plan.max_members !== null && plan.max_members !== undefined
+        ? `Hingga ${plan.max_members} akun`
+        : "Tanpa batas (∞)",
+  },
+  {
+    type: "custom",
+    label: "Skala Usaha Ideal",
+    render: (plan) =>
+      plan.code === "starter"
+        ? "UMKM rintisan (1–3 kru)"
+        : "Usaha berkembang & katalog besar",
+  },
+  {
+    type: "bool",
+    label: "Kasir Cepat, Diskon & Rekap Uang Laci",
+  },
+  {
+    type: "bool",
+    label: "Cetak Struk Kasir & Kirim Foto Nota via WA",
+  },
+  {
+    type: "bool",
+    label: "Bayar Pakai QRIS & Nomor Rekening Sendiri",
+  },
+  {
+    type: "bool",
+    label: "Link & QR Katalog Toko (Unduh & Cetak Poster Meja)",
+  },
+  {
+    type: "bool",
+    label: "Stok Otomatis & Hitung Modal Resep",
+  },
+  {
+    type: "bool",
+    label: "Foto Menu & Logo Usaha di Nota",
+  },
+  {
+    type: "bool",
+    label: "Pajak Usaha Mudah Diatur",
+  },
+  {
+    type: "bool",
+    label: "Laporan Untung Bersih, Grafik, Cetak PDF & Unduh Excel (CSV)",
+  },
+  {
+    type: "bool",
+    label: "Simpan Data & Riwayat Pelanggan Setia",
+  },
+  {
+    type: "bool",
+    label: "Bisa Dipasang di Layar HP, Tablet & Laptop",
+  },
+  {
+    type: "custom",
+    label: `Dukungan Technical Support WA (${SUPPORT_WA_DISPLAY})`,
+    render: (plan) => (plan.code === "starter" ? "Standar" : "Prioritas"),
   },
 ];
 
 export default async function HomePage() {
-  let plans = FALLBACK_PLANS;
+  let plans: LandingPlan[] = FALLBACK_PLANS;
 
   if (getSupabaseEnv().isConfigured) {
     try {
@@ -107,12 +302,14 @@ export default async function HomePage() {
 
       const { data: dbPlans } = await supabase
         .from("plans")
-        .select("code, name, description, price_monthly, features")
+        .select(
+          "code, name, description, price_monthly, max_products, max_members, features"
+        )
         .eq("is_active", true)
         .order("sort_order", { ascending: true });
 
       if (dbPlans && dbPlans.length > 0) {
-        plans = dbPlans as typeof FALLBACK_PLANS;
+        plans = dbPlans as LandingPlan[];
       }
     } catch {
       // Tetap tampilkan landing page bila env/network belum siap
@@ -140,7 +337,7 @@ export default async function HomePage() {
               Jenis Usaha
             </a>
             <a href="#harga" className="transition hover:text-accent-600">
-              Harga
+              Harga &amp; Paket
             </a>
             <a href="#faq" className="transition hover:text-accent-600">
               FAQ
@@ -179,15 +376,17 @@ export default async function HomePage() {
             </span>
 
             <h1 className="mt-5 text-4xl font-extrabold leading-[1.12] tracking-tight text-navy-900 sm:text-5xl">
-              Kelola kasir, stok, dan{" "}
-              <span className="text-accent-500">untung bersih</span> jadi
-              jauh lebih mudah.
+              Kelola kasir, stok, menu online &amp;{" "}
+              <span className="text-accent-500">untung bersih</span> dalam satu
+              aplikasi.
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
-              Satu aplikasi kasir modern tanpa istilah akuntansi rumit.
-              Checkout 3 ketukan, cetak nota Thermal/A4 tanpa buka tab baru, dan
-              kirim foto nota langsung ke WhatsApp pelanggan.
+              Catat jualan cuma 3 ketukan, terima bayar QRIS &amp; transfer
+              langsung ke rekening sendiri, punya link &amp; poster QR katalog
+              toko yang bisa diunduh biar pembeli tinggal scan &amp; pesan dari
+              HP, stok &amp; modal terhitung otomatis, sampai cetak laporan PDF
+              dan kirim struk ke WhatsApp.
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -199,10 +398,10 @@ export default async function HomePage() {
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <a
-                href="#fitur"
+                href="#harga"
                 className="inline-flex items-center justify-center rounded-2xl border border-navy-200 bg-white px-7 py-3.5 text-base font-bold text-navy-900 shadow-soft transition hover:bg-navy-50"
               >
-                Lihat Fitur Lengkap
+                Bandingkan Paket
               </a>
             </div>
 
@@ -213,11 +412,15 @@ export default async function HomePage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-accent-500" />
-                Siap pakai di HP, tablet &amp; laptop
+                Bisa dipasang di layar HP &amp; komputer
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-accent-500" />
-                Bisa upload logo usaha sendiri
+                Link &amp; QR katalog siap cetak
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-accent-500" />
+                HPP resep &amp; laporan PDF
               </span>
             </div>
           </div>
@@ -251,11 +454,10 @@ export default async function HomePage() {
                   ].map((item) => (
                     <div
                       key={item.name}
-                      className={`relative rounded-2xl border p-3 ${
-                        item.qty > 0
+                      className={`relative rounded-2xl border p-3 ${item.qty > 0
                           ? "border-accent-400 bg-accent-50/40 ring-1 ring-accent-300"
                           : "border-slate-200 bg-white"
-                      }`}
+                        }`}
                     >
                       {item.qty > 0 && (
                         <span className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-accent-500 text-[10px] font-extrabold text-white">
@@ -263,11 +465,10 @@ export default async function HomePage() {
                         </span>
                       )}
                       <span
-                        className={`inline-block rounded-full px-2 py-0.5 text-[9px] font-bold ${
-                          item.tag === "Aman"
+                        className={`inline-block rounded-full px-2 py-0.5 text-[9px] font-bold ${item.tag === "Aman"
                             ? "bg-navy-50 text-navy-700"
                             : "bg-accent-100 text-accent-700"
-                        }`}
+                          }`}
                       >
                         {item.tag}
                       </span>
@@ -306,7 +507,7 @@ export default async function HomePage() {
                   </div>
                   <div className="mt-4 space-y-1.5">
                     <div className="rounded-xl bg-accent-500 py-2 text-center text-xs font-bold text-white shadow-orange">
-                      Bayar Sekarang
+                      Bayar · QRIS / Transfer / Tunai
                     </div>
                     <div className="flex items-center justify-center gap-1 rounded-xl bg-navy-900 py-1.5 text-[10px] font-bold text-white">
                       <Printer className="h-3 w-3 text-accent-400" />
@@ -344,10 +545,10 @@ export default async function HomePage() {
       <section className="border-y border-slate-100 bg-navy-900 py-10 text-white">
         <div className="mx-auto grid max-w-6xl grid-cols-2 gap-6 px-4 text-center sm:px-6 md:grid-cols-4">
           {[
-            { val: "3 Tap", label: "Checkout super cepat" },
-            { val: "14 Hari", label: "Trial gratis semua fitur" },
-            { val: "58/80/A4", label: "Cetak tanpa buka tab baru" },
-            { val: "100% RLS", label: "Isolasi data multi-tenant" },
+            { val: "3 Ketukan", label: "Layani pembeli super cepat" },
+            { val: "14 Hari", label: "Coba gratis semua fitur" },
+            { val: "Struk & PDF", label: "Cetak struk kasir & laporan" },
+            { val: "QR & Link", label: "Scan meja & pesan dari HP" },
           ].map((s) => (
             <div key={s.label}>
               <p className="text-2xl font-extrabold tabular-nums text-accent-400 sm:text-3xl">
@@ -392,59 +593,37 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* FITUR UTAMA (Alternating Spotlight ala Qasir Pro) */}
+      {/* SEMUA FITUR LENGKAP (12 Fitur) */}
       <section id="fitur" className="bg-canvas py-16 sm:py-20">
         <div className="mx-auto max-w-6xl space-y-12 px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <p className="text-xs font-bold uppercase tracking-wider text-accent-600">
-              Fitur Unggulan LavePOS
+              12 Fitur Lengkap LavePOS
             </p>
             <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-navy-900 sm:text-4xl">
-              Semua yang dibutuhkan kasir, tanpa fitur yang bikin ribet
+              Semua yang bikin jualan makin lancar, tanpa bikin pusing
             </h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
+              Dirancang dengan bahasa sederhana supaya pemilik usaha dan kasir
+              bisa langsung pakai di hari pertama tanpa perlu pelatihan panjang.
+            </p>
           </div>
 
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {[
-              {
-                icon: Printer,
-                title: "Kasir Cepat & Cetak Fleksibel",
-                desc: "Pencarian produk/SKU instan, uang pas & pecahan cepat, serta cetak langsung ke Thermal 58mm, 80mm, atau A4 tanpa membuka tab baru.",
-              },
-              {
-                icon: MessageCircle,
-                title: "Kirim WA + Foto Nota PNG",
-                desc: "Bagikan nota digital berformat teks + tautan /r/[token] beserta foto nota beresolusi tinggi langsung ke WhatsApp pelanggan.",
-              },
-              {
-                icon: Boxes,
-                title: "Manajemen Stok Otomatis",
-                desc: "Stok berkurang otomatis saat transaksi lunas. Catat kulakan & stok opname cepat dengan badge status Aman, Menipis, dan Habis.",
-              },
-              {
-                icon: ImageIcon,
-                title: "Foto Menu & Logo Usaha",
-                desc: "Unggah foto setiap menu agar kasir makin cepat mengenali produk, serta unggah logo usaha yang otomatis tampil di nota pelanggan.",
-              },
-              {
-                icon: ReceiptText,
-                title: "Pajak Sederhana (Inclusive/Exclusive)",
-                desc: "Atur tarif pajak per usaha dengan mudah. Setiap transaksi menyimpan snapshot pajak sendiri sehingga laporan lama tidak berubah.",
-              },
-              {
-                icon: BarChart3,
-                title: "Laba Bersih & Ekspor CSV",
-                desc: "Catat biaya operasional harian dan pantau Omzet Bersih, HPP, Pengeluaran, Pajak Terkumpul, Laba Bersih, hingga grafik harian.",
-              },
-            ].map((f) => {
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {ALL_FEATURES.map((f) => {
               const Icon = f.icon;
               return (
                 <div
                   key={f.title}
                   className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-soft transition hover:-translate-y-0.5 hover:shadow-card"
                 >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-navy-900 text-accent-400">
-                    <Icon className="h-5 w-5" />
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-navy-900 text-accent-400">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <span className="rounded-full bg-accent-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent-700 ring-1 ring-inset ring-accent-200/80">
+                      {f.category}
+                    </span>
                   </div>
                   <h3 className="mt-4 text-base font-extrabold text-navy-900">
                     {f.title}
@@ -459,24 +638,24 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* KEUNGGULAN KEAMANAN & CRM */}
+      {/* KEUNGGULAN KEAMANAN & NOTA DIGITAL */}
       <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
         <div className="grid gap-6 md:grid-cols-3">
           {[
             {
-              icon: Users,
-              title: "CRM & Normalisasi WA",
-              desc: "Nomor 08... otomatis dirapikan ke 628... lengkap dengan tag pelanggan, total belanja, dan riwayat nota.",
-            },
-            {
               icon: FileText,
-              title: "Nota Digital Publik",
-              desc: "Setiap transaksi memiliki halaman /r/[token] rapi yang siap dibuka, diunduh sebagai PNG, atau dicetak ulang kapan saja.",
+              title: "Link Nota Digital untuk Pembeli",
+              desc: "Setiap transaksi otomatis punya link nota yang rapi—bisa dibuka pembeli dari HP, disimpan jadi gambar, atau dicetak ulang kapan saja.",
             },
             {
               icon: ShieldCheck,
-              title: "Arsitektur Aman Multi-Tenant",
-              desc: "Dilengkapi RLS PostgreSQL ketat, role Pemilik/Admin/Kasir, serta RPC transaksional atomik di sisi server.",
+              title: "Data Usaha Aman & Terpisah",
+              desc: "Data penjualan, stok, dan keuangan toko Anda tersimpan aman serta terpisah sepenuhnya dari toko lain.",
+            },
+            {
+              icon: Headset,
+              title: `Technical Support WA ${SUPPORT_WA_DISPLAY}`,
+              desc: "Butuh bantuan setup logo, printer thermal, QRIS, atau konfirmasi pembayaran paket? Tim Admin LavePOS siap dihubungi langsung via WA.",
             },
           ].map((item) => {
             const Icon = item.icon;
@@ -502,33 +681,46 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* PRICING / PACKAGES */}
+      {/* PRICING / PACKAGES + COMPARISON TABLE */}
       <section id="harga" className="bg-canvas py-16 sm:py-20">
         <div className="mx-auto max-w-5xl px-4 sm:px-6">
           <div className="text-center">
             <p className="text-xs font-bold uppercase tracking-wider text-accent-600">
-              Harga Langganan Transparan
+              Harga &amp; Perbandingan Paket
             </p>
             <h2 className="mt-2 text-3xl font-extrabold text-navy-900 sm:text-4xl">
               Pilih paket sesuai skala usaha Anda
             </h2>
             <p className="mt-2 text-sm text-slate-600">
               Semua akun baru otomatis mendapatkan{" "}
-              <strong className="text-navy-900">trial gratis 14 hari</strong>.
+              <strong className="text-navy-900">trial gratis 14 hari</strong>{" "}
+              tanpa kartu kredit.
             </p>
           </div>
 
-          <div className="mt-10 grid gap-6 md:grid-cols-2">
+          {/* Pricing Cards */}
+          <div
+            className={`mt-10 grid gap-6 ${plans.length >= 3 ? "md:grid-cols-2 lg:grid-cols-3" : "md:grid-cols-2"
+              }`}
+          >
             {plans.map((plan) => {
               const isPro = plan.code === "pro";
+              const productQuota =
+                plan.max_products !== null && plan.max_products !== undefined
+                  ? `Maks. ${plan.max_products} produk`
+                  : "Produk tanpa batas";
+              const memberQuota =
+                plan.max_members !== null && plan.max_members !== undefined
+                  ? `Hingga ${plan.max_members} akun tim`
+                  : "Anggota tanpa batas";
+
               return (
                 <div
                   key={plan.code}
-                  className={`relative flex flex-col justify-between rounded-3xl p-7 sm:p-8 ${
-                    isPro
+                  className={`relative flex flex-col justify-between rounded-3xl p-7 sm:p-8 ${isPro
                       ? "bg-navy-900 text-white shadow-float ring-2 ring-accent-500"
                       : "border border-slate-200 bg-white text-navy-900 shadow-card"
-                  }`}
+                    }`}
                 >
                   {isPro && (
                     <span className="absolute -top-3.5 right-6 rounded-full bg-accent-500 px-3.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white shadow-orange">
@@ -539,27 +731,44 @@ export default async function HomePage() {
                   <div>
                     <h3 className="text-xl font-extrabold">{plan.name}</h3>
                     <p
-                      className={`mt-1 text-sm ${
-                        isPro ? "text-navy-200" : "text-slate-500"
-                      }`}
+                      className={`mt-1 text-sm ${isPro ? "text-navy-200" : "text-slate-500"
+                        }`}
                     >
                       {plan.description}
                     </p>
 
                     <div className="mt-6 flex items-baseline gap-1.5">
                       <span
-                        className={`text-3xl font-extrabold tabular-nums sm:text-4xl ${
-                          isPro ? "text-accent-400" : "text-navy-900"
-                        }`}
+                        className={`text-3xl font-extrabold tabular-nums sm:text-4xl ${isPro ? "text-accent-400" : "text-navy-900"
+                          }`}
                       >
                         {formatRupiah(plan.price_monthly)}
                       </span>
                       <span
-                        className={`text-sm font-medium ${
-                          isPro ? "text-navy-200" : "text-slate-500"
-                        }`}
+                        className={`text-sm font-medium ${isPro ? "text-navy-200" : "text-slate-500"
+                          }`}
                       >
                         / bulan
+                      </span>
+                    </div>
+
+                    {/* Quota Highlight Pills */}
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-bold ${isPro
+                            ? "bg-white/10 text-accent-300 ring-1 ring-white/15"
+                            : "bg-navy-50 text-navy-800 ring-1 ring-navy-200/70"
+                          }`}
+                      >
+                        {productQuota}
+                      </span>
+                      <span
+                        className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-bold ${isPro
+                            ? "bg-white/10 text-accent-300 ring-1 ring-white/15"
+                            : "bg-navy-50 text-navy-800 ring-1 ring-navy-200/70"
+                          }`}
+                      >
+                        {memberQuota}
                       </span>
                     </div>
 
@@ -567,11 +776,10 @@ export default async function HomePage() {
                       {(plan.features ?? []).map((feat) => (
                         <li key={feat} className="flex items-start gap-2.5">
                           <span
-                            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                              isPro
+                            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${isPro
                                 ? "bg-accent-500/20 text-accent-400"
                                 : "bg-accent-50 text-accent-600"
-                            }`}
+                              }`}
                           >
                             <Check className="h-3.5 w-3.5" />
                           </span>
@@ -589,11 +797,10 @@ export default async function HomePage() {
 
                   <Link
                     href="/register"
-                    className={`mt-8 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-bold transition ${
-                      isPro
+                    className={`mt-8 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-bold transition ${isPro
                         ? "bg-accent-500 text-white shadow-orange hover:bg-accent-600"
                         : "bg-navy-900 text-white hover:bg-navy-800"
-                    }`}
+                      }`}
                   >
                     Coba Gratis 14 Hari
                     <ArrowRight className="h-4 w-4" />
@@ -601,6 +808,103 @@ export default async function HomePage() {
                 </div>
               );
             })}
+          </div>
+
+          {/* Side-by-Side Comparison Table */}
+          <div className="mt-14">
+            <div className="mb-5 text-center">
+              <h3 className="text-xl font-extrabold text-navy-900 sm:text-2xl">
+                Perbandingan Lengkap Antar Paket
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+                Lihat perbedaan kuota dan layanan di setiap paket LavePOS secara
+                transparan.
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-card">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/90">
+                      <th className="px-5 py-4 text-xs font-extrabold uppercase tracking-wide text-slate-500">
+                        Fitur &amp; Kapasitas
+                      </th>
+                      {plans.map((plan) => {
+                        const isPro = plan.code === "pro";
+                        return (
+                          <th
+                            key={plan.code}
+                            className={`px-5 py-4 text-center ${isPro ? "bg-accent-50/70" : ""
+                              }`}
+                          >
+                            <div className="inline-flex flex-col items-center gap-1">
+                              {isPro && (
+                                <span className="rounded-full bg-accent-500 px-2.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white">
+                                  Rekomendasi
+                                </span>
+                              )}
+                              <span className="text-sm font-extrabold text-navy-900">
+                                {plan.name}
+                              </span>
+                            </div>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {COMPARISON_ROWS.map((row) => (
+                      <tr
+                        key={row.label}
+                        className="transition hover:bg-slate-50/50"
+                      >
+                        <td className="px-5 py-3.5">
+                          <p className="font-semibold text-navy-900">
+                            {row.label}
+                          </p>
+                          {row.hint && (
+                            <p className="text-[11px] text-slate-400">
+                              {row.hint}
+                            </p>
+                          )}
+                        </td>
+                        {plans.map((plan) => {
+                          const isPro = plan.code === "pro";
+                          return (
+                            <td
+                              key={`${row.label}-${plan.code}`}
+                              className={`px-5 py-3.5 text-center ${isPro ? "bg-accent-50/40" : ""
+                                }`}
+                            >
+                              {row.type === "bool" ? (
+                                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80">
+                                  <Check className="h-3.5 w-3.5 stroke-[2.75]" />
+                                </span>
+                              ) : (
+                                <span
+                                  className={`text-xs font-extrabold tabular-nums sm:text-sm ${isPro ? "text-accent-700" : "text-navy-900"
+                                    }`}
+                                >
+                                  {row.render(plan)}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <p className="mt-4 text-center text-xs text-slate-500">
+              Semua paket mendapatkan masa{" "}
+              <strong className="text-navy-900">Trial Gratis 14 Hari</strong>{" "}
+              penuh dan pembayaran mudah melalui Transfer Bank / QRIS dengan
+              verifikasi Admin.
+            </p>
           </div>
         </div>
       </section>
@@ -675,12 +979,14 @@ export default async function HomePage() {
           </p>
           <div className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-navy-700">
             <a
-              href="https://wa.me/6282327142922?text=Halo%20Technical%20Support%20LavePOS%2C%20saya%20ingin%20bertanya%20mengenai%20LavePOS."
+              href={buildSupportWhatsAppUrl(
+                "Halo Technical Support LavePOS, saya ingin bertanya mengenai LavePOS."
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="text-emerald-700 hover:text-emerald-800"
             >
-              Technical Support WA: 0823-2714-2922
+              Technical Support WA: {SUPPORT_WA_DISPLAY}
             </a>
             <Link href="/login" className="hover:text-accent-600">
               Masuk

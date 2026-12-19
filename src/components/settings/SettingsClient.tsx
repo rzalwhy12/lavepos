@@ -48,6 +48,7 @@ import { cn, getAppBaseUrl, getReadableErrorMessage } from "@/lib/utils";
 import { useToast } from "@/components/ui/ToastProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
+import { MenuQrModal } from "@/components/storefront/MenuQrModal";
 
 const ROLE_LABELS = {
   owner: "Pemilik",
@@ -559,6 +560,7 @@ export function SettingsClient({
   const [storefrontEnabled, setStorefrontEnabled] = useState(
     context.tenant.storefront_enabled ?? true
   );
+  const [menuQrModalOpen, setMenuQrModalOpen] = useState(false);
 
   // Tax settings
   const [taxEnabled, setTaxEnabled] = useState(context.tenant.tax_enabled);
@@ -1251,6 +1253,14 @@ export function SettingsClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMenuQrModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-3.5 py-2 text-xs font-bold text-white shadow-orange hover:bg-accent-600"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                QR / Barcode Menu
+              </button>
               <button
                 type="button"
                 onClick={async () => {
@@ -2013,6 +2023,17 @@ export function SettingsClient({
           </div>
         )}
       </Modal>
+
+      {/* MODAL: QR / Barcode Katalog Menu */}
+      <MenuQrModal
+        open={menuQrModalOpen}
+        onClose={() => setMenuQrModalOpen(false)}
+        businessName={name || context.tenant.name}
+        businessSlug={context.tenant.slug}
+        businessAddress={address || context.tenant.address}
+        businessLogoUrl={logoPreview || context.tenant.logo_url}
+        menuUrl={storefrontUrl}
+      />
     </div>
   );
 }
