@@ -370,10 +370,16 @@ export default async function HomePage() {
         <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12">
           {/* Left Copy */}
           <div className="lg:col-span-6">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-200 bg-accent-50 px-3.5 py-1.5 text-xs font-bold text-accent-700">
-              <Zap className="h-3.5 w-3.5 fill-accent-500 text-accent-500" />
-              LavePOS · Upgrade Cara Jualan UMKM
-            </span>
+            <div className="inline-flex items-center gap-2.5 rounded-full border border-navy-200/70 bg-white/95 py-1.5 pl-1.5 pr-4 shadow-[0_8px_24px_-8px_rgba(11,23,48,0.18)] ring-1 ring-navy-900/[0.04] backdrop-blur">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-navy-950 to-navy-800 px-3 py-1 text-[11px] font-extrabold tracking-wide text-white shadow-sm">
+                <Sparkles className="h-3 w-3 text-accent-400" />
+                Lave<span className="text-accent-400">POS</span>
+              </span>
+              <span className="h-1.5 w-1.5 rounded-full bg-accent-500" />
+              <span className="text-xs font-bold tracking-tight text-navy-800">
+                Upgrade Cara Jualan UMKM
+              </span>
+            </div>
 
             <h1 className="mt-5 text-4xl font-extrabold leading-[1.12] tracking-tight text-navy-900 sm:text-5xl">
               Kelola kasir, stok, menu online &amp;{" "}

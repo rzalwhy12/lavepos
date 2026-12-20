@@ -22,6 +22,12 @@ export function getReadableErrorMessage(
     if (msg.includes("duplicate key") && msg.includes("idx_products_tenant_sku")) {
       return "Kode SKU ini sudah dipakai oleh produk lain.";
     }
+    if (msg.includes("duplicate key") && msg.includes("idx_products_tenant_barcode")) {
+      return "Kode barcode ini sudah dipakai oleh produk lain di usaha Anda.";
+    }
+    if (msg.includes("column") && msg.includes("barcode") && msg.includes("products")) {
+      return "Kolom barcode belum tersedia di database. Jalankan migrasi 0022_product_barcodes.sql di Supabase SQL Editor terlebih dahulu.";
+    }
     if (msg.includes("duplicate key") && msg.includes("categories")) {
       return "Nama kategori tersebut sudah ada.";
     }
@@ -61,4 +67,22 @@ export function getAppBaseUrl(): string {
     /\/+$/,
     ""
   );
+}
+
+/**
+ * Menghasilkan kode barcode internal EAN-13 valid (prefix 200 + 9 digit acak + check digit)
+ * untuk produk buatan sendiri / tanpa barcode pabrik.
+ */
+export function generateInternalBarcode(): string {
+  const randomDigits = Array.from({ length: 9 }, () =>
+    Math.floor(Math.random() * 10)
+  ).join("");
+  const base12 = `200${randomDigits}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    const digit = Number(base12[i]);
+    sum += i % 2 === 0 ? digit : digit * 3;
+  }
+  const checkDigit = (10 - (sum % 10)) % 10;
+  return `${base12}${checkDigit}`;
 }

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Calculator,
   FolderPlus,
@@ -11,7 +11,9 @@ import {
   Package,
   Pencil,
   Plus,
+  ScanBarcode,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -30,10 +32,11 @@ import {
   parseRupiahInput,
 } from "@/lib/format";
 import { getColorTagStyle, PRODUCT_COLOR_TAGS } from "@/lib/constants";
-import { cn, getReadableErrorMessage } from "@/lib/utils";
+import { cn, generateInternalBarcode, getReadableErrorMessage } from "@/lib/utils";
 import { useToast } from "@/components/ui/ToastProvider";
 import { Modal } from "@/components/ui/Modal";
 import { Badge, StockStatusBadge } from "@/components/ui/Badge";
+import { BarcodeScannerModal } from "@/components/barcode/BarcodeScannerModal";
 
 interface ProductsClientProps {
   tenantId: string;
@@ -59,6 +62,7 @@ export function ProductsClient({
   initialRecipes,
 }: ProductsClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const toast = useToast();
 
   const [categories, setCategories] = useState<Category[]>(initialCategories);
@@ -75,6 +79,8 @@ export function ProductsClient({
 
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
+  const [barcode, setBarcode] = useState("");
+  const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
   const [categoryId, setCategoryId] = useState("");
   const [priceRaw, setPriceRaw] = useState("");
   const [costRaw, setCostRaw] = useState("");
@@ -104,15 +110,41 @@ export function ProductsClient({
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
-        (p.sku && p.sku.toLowerCase().includes(q))
+        (p.sku && p.sku.toLowerCase().includes(q)) ||
+        (p.barcode && p.barcode.toLowerCase().includes(q))
       );
     });
   }, [products, search, categoryFilter]);
+
+  useEffect(() => {
+    const incomingBarcode = searchParams.get("barcode")?.trim();
+    if (incomingBarcode && canManage) {
+      setEditing(null);
+      setName("");
+      setSku("");
+      setBarcode(incomingBarcode);
+      setCategoryId(categories[0]?.id ?? "");
+      setPriceRaw("");
+      setCostRaw("");
+      setLowThresholdRaw("5");
+      setTrackStock(true);
+      setIsActive(true);
+      setColorTag("emerald");
+      setImageUrl(null);
+      setImageFile(null);
+      setImagePreview(null);
+      setHppMode("manual");
+      setRecipeRows([]);
+      setModalOpen(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openCreateModal = () => {
     setEditing(null);
     setName("");
     setSku("");
+    setBarcode("");
     setCategoryId(categories[0]?.id ?? "");
     setPriceRaw("");
     setCostRaw("");
@@ -132,6 +164,7 @@ export function ProductsClient({
     setEditing(product);
     setName(product.name);
     setSku(product.sku ?? "");
+    setBarcode(product.barcode ?? "");
     setCategoryId(product.category_id ?? "");
     setPriceRaw(new Intl.NumberFormat("id-ID").format(product.price));
     setCostRaw(new Intl.NumberFormat("id-ID").format(product.cost_price));
@@ -306,6 +339,7 @@ export function ProductsClient({
           .update({
             name: name.trim(),
             sku: sku.trim() || null,
+            barcode: barcode.trim() || null,
             category_id: categoryId || null,
             price,
             cost_price: costPrice,
@@ -329,6 +363,7 @@ export function ProductsClient({
             tenant_id: tenantId,
             name: name.trim(),
             sku: sku.trim() || null,
+            barcode: barcode.trim() || null,
             category_id: categoryId || null,
             price,
             cost_price: costPrice,
@@ -607,6 +642,12 @@ export function ProductsClient({
                             </div>
                             <p className="text-xs text-slate-400">
                               {product.sku || "Tanpa SKU"}
+                              {product.barcode ? (
+                                <span className="ml-1.5 inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-navy-700">
+                                  <ScanBarcode className="h-2.5 w-2.5 text-accent-500" />
+                                  {product.barcode}
+                                </span>
+                              ) : null}
                             </p>
                           </div>
                         </div>
@@ -777,6 +818,45 @@ export function ProductsClient({
                 placeholder="MNM-001"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm uppercase outline-none focus:border-emerald-500 focus:bg-white"
               />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Barcode Barang (Opsional · EAN-13 / UPC / Code-128)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  placeholder="Scan atau ketik kode barcode..."
+                  className="min-w-[180px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-bold text-navy-900 outline-none focus:border-accent-500 focus:bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setBarcodeScannerOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-navy-800"
+                >
+                  <ScanBarcode className="h-3.5 w-3.5 text-accent-400" />
+                  Scan Kamera
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const generated = generateInternalBarcode();
+                    setBarcode(generated);
+                    toast.success("Barcode dibuat", generated);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-accent-200 bg-accent-50 px-3.5 py-2.5 text-xs font-bold text-accent-700 hover:bg-accent-100"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Generate
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Unik per usaha Anda. Bisa discan langsung di Kasir memakai
+                scanner USB/Bluetooth maupun kamera HP.
+              </p>
             </div>
 
             <div>
@@ -1168,6 +1248,32 @@ export function ProductsClient({
           </div>
         </form>
       </Modal>
+
+      {/* Camera Barcode Scanner Modal for Product Form */}
+      <BarcodeScannerModal
+        open={barcodeScannerOpen}
+        onClose={() => setBarcodeScannerOpen(false)}
+        closeOnScan
+        title="Scan Barcode Produk"
+        subtitle="Arahkan kamera ke barcode kemasan barang."
+        onScan={(code) => {
+          const dup = products.find(
+            (p) =>
+              p.id !== editing?.id &&
+              p.barcode &&
+              p.barcode.trim().toLowerCase() === code.trim().toLowerCase()
+          );
+          if (dup) {
+            toast.error(
+              "Barcode sudah dipakai",
+              `Kode "${code}" sudah terdaftar pada produk "${dup.name}".`
+            );
+            return;
+          }
+          setBarcode(code);
+          toast.success("Barcode terbaca!", code);
+        }}
+      />
     </div>
   );
 }

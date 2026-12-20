@@ -22,6 +22,7 @@ import {
   QrCode,
   Receipt,
   RefreshCw,
+  ScanBarcode,
   Search,
   ShoppingBag,
   Tag,
@@ -76,6 +77,8 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { Modal } from "@/components/ui/Modal";
 import { Badge, StockStatusBadge } from "@/components/ui/Badge";
 import { MenuQrModal } from "@/components/storefront/MenuQrModal";
+import { BarcodeScannerModal } from "@/components/barcode/BarcodeScannerModal";
+import { useBarcodeKeyboardListener } from "@/hooks/useBarcodeKeyboardListener";
 
 interface CartItem {
   product: Product;
@@ -151,6 +154,15 @@ export function PosClient({
   const [activeOnlineOrder, setActiveOnlineOrder] =
     useState<OnlineOrder | null>(null);
   const [menuQrModalOpen, setMenuQrModalOpen] = useState(false);
+
+  // Barcode scanner (Camera + USB/Bluetooth HID) state
+  const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
+  const [highlightedProductId, setHighlightedProductId] = useState<
+    string | null
+  >(null);
+  const [unmatchedBarcode, setUnmatchedBarcode] = useState<string | null>(null);
+  const [assignProductId, setAssignProductId] = useState("");
+  const [assigningBarcode, setAssigningBarcode] = useState(false);
 
   const storefrontUrl = `${getAppBaseUrl()}/menu/${tenant.slug}`;
 
@@ -317,10 +329,106 @@ export function PosClient({
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
-        (p.sku && p.sku.toLowerCase().includes(q))
+        (p.sku && p.sku.toLowerCase().includes(q)) ||
+        (p.barcode && p.barcode.toLowerCase().includes(q))
       );
     });
   }, [products, search, selectedCategory]);
+
+  const handleBarcodeScanned = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
+    const lowered = code.toLowerCase();
+
+    // Cari berdasarkan barcode terlebih dahulu, lalu fallback ke SKU
+    const matched =
+      products.find(
+        (p) => p.barcode && p.barcode.trim().toLowerCase() === lowered
+      ) ??
+      products.find((p) => p.sku && p.sku.trim().toLowerCase() === lowered);
+
+    if (!matched) {
+      toast.error(
+        "Barcode tidak ditemukan",
+        `Kode "${code}" belum terdaftar di produk usaha Anda.`
+      );
+      setUnmatchedBarcode(code);
+      setAssignProductId("");
+      return;
+    }
+
+    if (!matched.is_active) {
+      toast.error(
+        "Produk nonaktif",
+        `"${matched.name}" sedang dinonaktifkan dan tidak bisa dijual.`
+      );
+      return;
+    }
+
+    if (matched.track_stock && matched.stock_qty <= 0) {
+      toast.error(
+        "Stok habis",
+        `Stok "${matched.name}" sedang habis (0).`
+      );
+      return;
+    }
+
+    addToCart(matched);
+    setHighlightedProductId(matched.id);
+    window.setTimeout(() => {
+      setHighlightedProductId((cur) => (cur === matched.id ? null : cur));
+    }, 1400);
+    toast.success("Ditambahkan ke keranjang", `${matched.name} (${code})`);
+  };
+
+  const anyModalOpen =
+    mobileCartOpen ||
+    customerModalOpen ||
+    shiftModalOpen ||
+    Boolean(receiptResult) ||
+    Boolean(paymentDisplayModal) ||
+    onlineOrdersModalOpen ||
+    menuQrModalOpen ||
+    barcodeScannerOpen ||
+    Boolean(unmatchedBarcode);
+
+  useBarcodeKeyboardListener({
+    onScan: handleBarcodeScanned,
+    enabled: !anyModalOpen,
+    cooldownMs: 800,
+  });
+
+  const handleAssignBarcodeToProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unmatchedBarcode || !assignProductId) return;
+
+    setAssigningBarcode(true);
+    try {
+      const supabase = createClient();
+      const { data: updated, error } = await supabase
+        .from("products")
+        .update({ barcode: unmatchedBarcode })
+        .eq("id", assignProductId)
+        .eq("tenant_id", tenant.id)
+        .select("*, categories(id, name, color)")
+        .single();
+
+      if (error) throw error;
+      const prod = updated as Product;
+      setProducts((prev) => prev.map((p) => (p.id === prod.id ? prod : p)));
+      toast.success(
+        "Barcode berhasil disimpan!",
+        `Kode "${unmatchedBarcode}" sekarang terhubung ke "${prod.name}".`
+      );
+      setUnmatchedBarcode(null);
+      setAssignProductId("");
+      addToCart(prod);
+    } catch (err) {
+      toast.error("Gagal menetapkan barcode", getReadableErrorMessage(err));
+    } finally {
+      setAssigningBarcode(false);
+    }
+  };
 
   const cartQtyMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -1279,10 +1387,20 @@ export function PosClient({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama produk atau SKU..."
+                placeholder="Cari nama produk, SKU, atau barcode..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => setBarcodeScannerOpen(true)}
+              title="Scan barcode dengan kamera atau input manual (scanner USB/Bluetooth aktif otomatis)"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-navy-900 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-navy-800"
+            >
+              <ScanBarcode className="h-3.5 w-3.5 text-accent-400" />
+              <span className="hidden sm:inline">Scan Barcode</span>
+            </button>
 
             <button
               type="button"
@@ -1411,7 +1529,9 @@ export function PosClient({
                     disabled={outOfStock}
                     className={cn(
                       "group relative flex flex-col justify-between rounded-2xl border bg-white p-3.5 text-left shadow-soft transition active:scale-[0.98]",
-                      qtyInCart > 0
+                      highlightedProductId === product.id
+                        ? "border-emerald-500 bg-emerald-50/40 ring-4 ring-emerald-500/25 scale-[1.02]"
+                        : qtyInCart > 0
                         ? "border-accent-500 ring-2 ring-accent-500/20"
                         : "border-slate-200/80 hover:border-navy-300 hover:shadow-card",
                       outOfStock && "cursor-not-allowed opacity-55"
@@ -2060,6 +2180,97 @@ export function PosClient({
         businessLogoUrl={tenant.logo_url}
         menuUrl={storefrontUrl}
       />
+
+      {/* Camera Barcode Scanner Modal */}
+      <BarcodeScannerModal
+        open={barcodeScannerOpen}
+        onClose={() => setBarcodeScannerOpen(false)}
+        closeOnScan={false}
+        cooldownMs={800}
+        title="Scan Barcode di Kasir"
+        subtitle="Scan beruntun otomatis masuk keranjang (EAN-13, EAN-8, UPC, Code-128, QR)."
+        onScan={(code) => {
+          handleBarcodeScanned(code);
+        }}
+      />
+
+      {/* Unmatched Barcode Modal (Quick Assign / Create New Product) */}
+      <Modal
+        open={Boolean(unmatchedBarcode)}
+        onClose={() => {
+          if (!assigningBarcode) setUnmatchedBarcode(null);
+        }}
+        title="Barcode Belum Terdaftar"
+        subtitle="Hubungkan kode ini ke produk yang sudah ada, atau buat produk baru."
+        size="sm"
+      >
+        {unmatchedBarcode && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-accent-200 bg-accent-50/70 px-4 py-3 text-center">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-accent-700">
+                Kode Terbaca
+              </p>
+              <p className="mt-0.5 font-mono text-lg font-extrabold text-navy-900">
+                {unmatchedBarcode}
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleAssignBarcodeToProduct}
+              className="space-y-3"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Pilih produk yang sudah ada untuk dipasang barcode ini:
+                </label>
+                <select
+                  required
+                  value={assignProductId}
+                  onChange={(e) => setAssignProductId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium outline-none focus:border-accent-500 focus:bg-white"
+                >
+                  <option value="">-- Pilih Produk --</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.barcode ? ` (sudah: ${p.barcode})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={assigningBarcode || !assignProductId}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-navy-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-navy-800 disabled:opacity-50"
+              >
+                {assigningBarcode && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                Simpan Barcode &amp; Masukkan Keranjang
+              </button>
+            </form>
+
+            <div className="border-t border-slate-100 pt-3 flex gap-2">
+              <Link
+                href={`/products?barcode=${encodeURIComponent(
+                  unmatchedBarcode
+                )}`}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-3 py-2.5 text-xs font-bold text-white shadow-orange hover:bg-accent-600"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Produk Baru
+              </Link>
+              <button
+                type="button"
+                onClick={() => setUnmatchedBarcode(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

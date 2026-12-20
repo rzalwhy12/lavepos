@@ -148,6 +148,7 @@ export interface Product {
   tenant_id: string;
   category_id: string | null;
   sku: string | null;
+  barcode?: string | null;
   name: string;
   price: number;
   cost_price: number;
@@ -419,6 +420,7 @@ export interface PublicStorefrontProduct {
   id: string;
   category_id: string | null;
   sku: string | null;
+  barcode?: string | null;
   name: string;
   price: number;
   stock_qty: number;
