@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -79,6 +79,17 @@ import { Badge, StockStatusBadge } from "@/components/ui/Badge";
 import { MenuQrModal } from "@/components/storefront/MenuQrModal";
 import { BarcodeScannerModal } from "@/components/barcode/BarcodeScannerModal";
 import { useBarcodeKeyboardListener } from "@/hooks/useBarcodeKeyboardListener";
+import {
+  applyLocalBarcodeUpdate,
+  applyLocalStockDelta,
+  cachePosCatalog,
+} from "@/lib/offline/catalogCache";
+import { enqueueSyncItem } from "@/lib/offline/db";
+import {
+  generateIdempotencyKey,
+  generateOfflineRef,
+  isNetworkError,
+} from "@/lib/offline/syncEngine";
 
 interface CartItem {
   product: Product;
@@ -163,6 +174,20 @@ export function PosClient({
   const [unmatchedBarcode, setUnmatchedBarcode] = useState<string | null>(null);
   const [assignProductId, setAssignProductId] = useState("");
   const [assigningBarcode, setAssigningBarcode] = useState(false);
+
+  // Offline checkout lock & receipt flag
+  const checkoutLockRef = useRef(false);
+  const [receiptIsOffline, setReceiptIsOffline] = useState(false);
+
+  // Simpan snapshot katalog ke IndexedDB agar kasir & barcode scanner siap saat offline
+  useEffect(() => {
+    void cachePosCatalog({
+      tenant,
+      categories: initialCategories,
+      products,
+      customers,
+    });
+  }, [tenant, initialCategories, products, customers]);
 
   const storefrontUrl = `${getAppBaseUrl()}/menu/${tenant.slug}`;
 
@@ -404,6 +429,52 @@ export function PosClient({
 
     setAssigningBarcode(true);
     try {
+      const targetProd = products.find((p) => p.id === assignProductId);
+      if (!targetProd) return;
+
+      const queueOfflineBarcode = async () => {
+        const nowIso = new Date().toISOString();
+        await enqueueSyncItem({
+          idempotency_key: generateIdempotencyKey(),
+          tenant_id: tenant.id,
+          user_id: userId,
+          entity_type: "product_barcode",
+          offline_ref: generateOfflineRef(),
+          payload: {
+            product_id: targetProd.id,
+            product_name: targetProd.name,
+            barcode: unmatchedBarcode,
+          },
+          summary: {
+            label: `Assign barcode ${unmatchedBarcode} → ${targetProd.name}`,
+            item_count: 1,
+            total_amount: 0,
+          },
+          status: "pending",
+          retry_count: 0,
+          last_error: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        });
+        await applyLocalBarcodeUpdate(tenant.id, targetProd.id, unmatchedBarcode);
+        const updatedLocal: Product = { ...targetProd, barcode: unmatchedBarcode };
+        setProducts((prev) =>
+          prev.map((p) => (p.id === updatedLocal.id ? updatedLocal : p))
+        );
+        toast.info(
+          "Disimpan offline (menunggu sinkron)",
+          `Barcode "${unmatchedBarcode}" dipasang sementara ke "${targetProd.name}".`
+        );
+        setUnmatchedBarcode(null);
+        setAssignProductId("");
+        addToCart(updatedLocal);
+      };
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        await queueOfflineBarcode();
+        return;
+      }
+
       const supabase = createClient();
       const { data: updated, error } = await supabase
         .from("products")
@@ -413,7 +484,13 @@ export function PosClient({
         .select("*, categories(id, name, color)")
         .single();
 
-      if (error) throw error;
+      if (error) {
+        if (isNetworkError(error)) {
+          await queueOfflineBarcode();
+          return;
+        }
+        throw error;
+      }
       const prod = updated as Product;
       setProducts((prev) => prev.map((p) => (p.id === prod.id ? prod : p)));
       toast.success(
@@ -694,8 +771,132 @@ export function PosClient({
       return;
     }
 
+    if (checkoutLockRef.current) return;
+    checkoutLockRef.current = true;
     setSubmitting(true);
+
+    const saveOfflineTransaction = async () => {
+      const idempotencyKey = generateIdempotencyKey();
+      const offlineRef = generateOfflineRef();
+      const nowIso = new Date().toISOString();
+      const soldItems = cart.map((item) => ({
+        product_id: item.product.id,
+        qty: item.qty,
+        name: item.product.name,
+        price: item.product.price,
+      }));
+      const notes = activeOnlineOrder
+        ? `Pesanan Online ${activeOnlineOrder.order_code} (${ORDER_TYPE_LABELS[activeOnlineOrder.order_type]})${
+            activeOnlineOrder.notes ? ` · ${activeOnlineOrder.notes}` : ""
+          }`
+        : null;
+
+      await enqueueSyncItem({
+        idempotency_key: idempotencyKey,
+        tenant_id: tenant.id,
+        user_id: userId,
+        entity_type: "pos_transaction",
+        offline_ref: offlineRef,
+        payload: {
+          items: soldItems,
+          payment_method: paymentMethod,
+          cash_received: effectiveCash,
+          discount_type: parsedDiscountValue > 0 ? discountType : null,
+          discount_value: parsedDiscountValue > 0 ? parsedDiscountValue : 0,
+          customer_id: selectedCustomerId || null,
+          customer_name:
+            selectedCustomer?.name || activeOnlineOrder?.customer_name || null,
+          customer_phone:
+            selectedCustomer?.phone_normalized ||
+            activeOnlineOrder?.customer_phone ||
+            null,
+          shift_id: shift?.id || null,
+          notes,
+        },
+        summary: {
+          label: `${soldItems.reduce((s, i) => s + i.qty, 0)} item (${PAYMENT_METHOD_LABELS[paymentMethod]})`,
+          item_count: soldItems.reduce((s, i) => s + i.qty, 0),
+          total_amount: totals.totalAmount,
+          payment_method: paymentMethod,
+          customer_name: selectedCustomer?.name || null,
+        },
+        status: "pending",
+        retry_count: 0,
+        last_error: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+
+      await applyLocalStockDelta(
+        tenant.id,
+        soldItems.map((i) => ({ product_id: i.product_id, qty: i.qty }))
+      );
+
+      setProducts((prev) =>
+        prev.map((p) => {
+          const sold = cart.find((c) => c.product.id === p.id);
+          if (!sold || !p.track_stock) return p;
+          return { ...p, stock_qty: Math.max(0, p.stock_qty - sold.qty) };
+        })
+      );
+
+      const offlineReceipt: PosCheckoutResult = {
+        id: idempotencyKey,
+        invoice_number: offlineRef,
+        receipt_token: offlineRef,
+        created_at: nowIso,
+        payment_method: paymentMethod,
+        subtotal: totals.subtotal,
+        discount_type: parsedDiscountValue > 0 ? discountType : null,
+        discount_value: parsedDiscountValue > 0 ? parsedDiscountValue : 0,
+        discount_amount: totals.discountAmount,
+        tax_enabled: tenant.tax_enabled,
+        tax_name: tenant.tax_name,
+        tax_rate: Number(tenant.tax_rate || 0),
+        tax_mode: tenant.tax_mode,
+        tax_amount: totals.taxAmount,
+        total_amount: totals.totalAmount,
+        cash_received: effectiveCash,
+        change_amount: Math.max(0, effectiveCash - totals.totalAmount),
+        customer_name:
+          selectedCustomer?.name || activeOnlineOrder?.customer_name || null,
+        customer_phone:
+          selectedCustomer?.phone_normalized ||
+          activeOnlineOrder?.customer_phone ||
+          null,
+        cashier_name: "Kasir (Offline)",
+        items: soldItems.map((i) => ({
+          product_id: i.product_id,
+          name: i.name,
+          sku: null,
+          qty: i.qty,
+          unit_price: i.price,
+          line_total: i.price * i.qty,
+        })),
+      };
+
+      setCart([]);
+      setDiscountValueRaw("");
+      setShowDiscountInput(false);
+      setCashReceivedRaw("");
+      setSelectedCustomerId("");
+      setMobileCartOpen(false);
+      setReceiptIsOffline(true);
+      setReceiptResult(offlineReceipt);
+      setReceiptWaPhone(offlineReceipt.customer_phone || "");
+
+      toast.info(
+        "Transaksi disimpan OFFLINE",
+        `${offlineRef} akan otomatis disinkronkan saat internet kembali aktif.`
+      );
+    };
+
     try {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        await saveOfflineTransaction();
+        return;
+      }
+
       const supabase = createClient();
       const payloadItems = cart.map((item) => ({
         product_id: item.product.id,
@@ -720,7 +921,13 @@ export function PosClient({
           : null,
       });
 
-      if (error) throw error;
+      if (error) {
+        if (isNetworkError(error)) {
+          await saveOfflineTransaction();
+          return;
+        }
+        throw error;
+      }
 
       const result = data as PosCheckoutResult;
 
@@ -765,14 +972,25 @@ export function PosClient({
       setCashReceivedRaw("");
       setSelectedCustomerId("");
       setMobileCartOpen(false);
+      setReceiptIsOffline(false);
       setReceiptResult(result);
       setReceiptWaPhone(result.customer_phone || "");
 
       toast.success("Transaksi berhasil!", result.invoice_number);
       router.refresh();
     } catch (err) {
+      if (isNetworkError(err)) {
+        try {
+          await saveOfflineTransaction();
+          return;
+        } catch (offErr) {
+          toast.error("Gagal menyimpan transaksi offline", getReadableErrorMessage(offErr));
+          return;
+        }
+      }
       toast.error("Transaksi gagal", getReadableErrorMessage(err));
     } finally {
+      checkoutLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -1808,12 +2026,25 @@ export function PosClient({
                 <CheckCircle2 className="h-8 w-8" />
               </div>
               <h2 className="mt-3 text-xl font-extrabold text-slate-900">
-                Pembayaran Berhasil!
+                {receiptIsOffline
+                  ? "Tersimpan Offline!"
+                  : "Pembayaran Berhasil!"}
               </h2>
               <p className="mt-0.5 text-xs font-medium text-slate-500">
                 {receiptResult.invoice_number} ·{" "}
                 {PAYMENT_METHOD_LABELS[receiptResult.payment_method]}
               </p>
+              {receiptIsOffline && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-[11px] leading-relaxed text-amber-900">
+                  <strong>Struk Sementara (Offline):</strong> Nomor{" "}
+                  <code className="font-mono font-bold">
+                    {receiptResult.invoice_number}
+                  </code>{" "}
+                  dan pengurangan stok disimpan di perangkat ini. Transaksi akan
+                  otomatis disinkronkan ke server saat koneksi internet kembali
+                  aktif.
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4 text-left text-sm">

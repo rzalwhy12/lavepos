@@ -42,6 +42,7 @@ import type {
 } from "@/types/database";
 import { formatDateID, formatDateTimeID, formatRupiah } from "@/lib/format";
 import { buildSupportWhatsAppUrl, SUPPORT_WA_DISPLAY } from "@/lib/constants";
+import { getSubscriptionLabelInfo } from "@/lib/subscription";
 import { calculateCheckoutTotals } from "@/lib/tax";
 import { normalizeWhatsAppNumber } from "@/lib/whatsapp";
 import { cn, getAppBaseUrl, getReadableErrorMessage } from "@/lib/utils";
@@ -753,6 +754,7 @@ export function SettingsClient({
   };
 
   const sub = context.subscription;
+  const subInfo = getSubscriptionLabelInfo(context);
   const expiryDate =
     sub?.status === "trialing"
       ? sub.trial_ends_at
@@ -779,24 +781,21 @@ export function SettingsClient({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold text-slate-900">
-                  Paket {sub?.plans?.name ?? "Starter"}
+                  Paket {subInfo.planName}
                 </h2>
-                {!context.subscriptionUsable ? (
-                  <Badge variant="rose">Berakhir</Badge>
-                ) : context.isGracePeriod ? (
-                  <Badge variant="amber">Masa Tenggang</Badge>
-                ) : sub?.status === "trialing" ? (
-                  <Badge variant="teal">Trial 14 Hari</Badge>
-                ) : (
-                  <Badge variant="emerald">Aktif</Badge>
-                )}
+                <Badge variant={subInfo.variant}>{subInfo.fullLabel}</Badge>
               </div>
               <p className="mt-1 text-xs text-slate-500">
                 {expiryDate
                   ? `Berlaku hingga ${formatDateID(expiryDate)}`
-                  : "Status aktif"}
+                  : subInfo.statusText}
                 {context.subscriptionDaysLeft !== null &&
-                  ` · Tersisa ${context.subscriptionDaysLeft} hari`}
+                  expiryDate &&
+                  ` · ${
+                    context.subscriptionUsable
+                      ? `Tersisa ${context.subscriptionDaysLeft} hari`
+                      : "Perlu diperpanjang"
+                  }`}
               </p>
             </div>
           </div>

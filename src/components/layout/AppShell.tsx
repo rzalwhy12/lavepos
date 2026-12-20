@@ -23,6 +23,9 @@ import { createClient } from "@/lib/supabase/client";
 import type { ActiveTenantContext } from "@/types/database";
 import { buildSupportWhatsAppUrl, SUPPORT_WA_DISPLAY } from "@/lib/constants";
 import { triggerPwaInstallModal } from "@/components/pwa/PwaInstallPrompt";
+import { OfflineStatusBar } from "@/components/offline/OfflineStatusBar";
+import { clearAllOfflineCatalogs } from "@/lib/offline/db";
+import { getSubscriptionLabelInfo } from "@/lib/subscription";
 import { cn } from "@/lib/utils";
 import { canAccessTenantRoute } from "@/lib/rbac";
 import { Badge } from "@/components/ui/Badge";
@@ -86,6 +89,7 @@ export function AppShell({
   const handleLogout = async () => {
     setSigningOut(true);
     try {
+      await clearAllOfflineCatalogs();
       const supabase = createClient();
       await supabase.auth.signOut();
       router.push("/login");
@@ -95,36 +99,34 @@ export function AppShell({
     }
   };
 
+  const subInfo = getSubscriptionLabelInfo(context);
+
   const subscriptionBadge = (dark = false) => {
-    const sub = context.subscription;
-    if (!sub) return <Badge variant="rose">Nonaktif</Badge>;
-    if (!context.subscriptionUsable) return <Badge variant="rose">Berakhir</Badge>;
-    if (context.isGracePeriod) {
-      return <Badge variant="amber">Masa Tenggang</Badge>;
-    }
-    if (sub.status === "trialing") {
+    if (dark && subInfo.variant === "orange") {
       return (
-        <span
-          className={cn(
-            "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ring-inset",
-            dark
-              ? "bg-accent-500/20 text-accent-300 ring-accent-400/30"
-              : "bg-accent-50 text-accent-700 ring-accent-200/80"
-          )}
-        >
-          Trial{context.subscriptionDaysLeft !== null ? ` · ${context.subscriptionDaysLeft}h` : ""}
+        <span className="inline-flex items-center rounded-full bg-accent-500/20 px-2.5 py-0.5 text-[11px] font-bold text-accent-300 ring-1 ring-inset ring-accent-400/30">
+          {subInfo.shortLabel}
         </span>
       );
     }
-    return <Badge variant="emerald">Aktif</Badge>;
+    if (dark && subInfo.variant === "emerald") {
+      return (
+        <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+          {subInfo.shortLabel}
+        </span>
+      );
+    }
+    if (dark && subInfo.variant === "amber") {
+      return (
+        <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 ring-1 ring-inset ring-amber-400/30">
+          {subInfo.shortLabel}
+        </span>
+      );
+    }
+    return <Badge variant={subInfo.variant}>{subInfo.shortLabel}</Badge>;
   };
 
-  const showSubBanner =
-    !context.subscriptionUsable ||
-    context.isGracePeriod ||
-    (context.subscription?.status === "trialing" &&
-      context.subscriptionDaysLeft !== null &&
-      context.subscriptionDaysLeft <= 3);
+  const showSubBanner = subInfo.needsAttention;
 
   return (
     <div className="flex min-h-screen bg-canvas">
@@ -199,12 +201,18 @@ export function AppShell({
             <p className="truncate text-xs text-navy-300">
               {ROLE_LABELS[context.member.role]} · {context.userEmail}
             </p>
+            <div className="mt-3">
+              <OfflineStatusBar
+                tenantId={context.tenant.id}
+                tenantName={context.tenant.name}
+              />
+            </div>
             <a
               href={supportWaUrl}
               target="_blank"
               rel="noopener noreferrer"
               title={`Technical Support WA: ${SUPPORT_WA_DISPLAY}`}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500 hover:border-emerald-500 hover:text-white"
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500 hover:border-emerald-500 hover:text-white"
             >
               <Headset className="h-3.5 w-3.5" />
               Support WA · {SUPPORT_WA_DISPLAY}
@@ -360,7 +368,14 @@ export function AppShell({
               </p>
             </div>
           </div>
-          {subscriptionBadge(true)}
+          <div className="flex items-center gap-2 shrink-0">
+            <OfflineStatusBar
+              tenantId={context.tenant.id}
+              tenantName={context.tenant.name}
+              compact
+            />
+            {subscriptionBadge(true)}
+          </div>
         </header>
 
         {/* Subscription Warning Banner */}
@@ -377,19 +392,13 @@ export function AppShell({
               <AlertTriangle className="h-4 w-4 shrink-0 text-accent-600" />
               {!context.subscriptionUsable ? (
                 <span>
-                  Masa aktif langganan sudah habis. Checkout kasir dikunci
-                  sementara hingga diperpanjang.
-                </span>
-              ) : context.isGracePeriod ? (
-                <span>
-                  Usaha Anda sedang dalam masa tenggang (tersisa{" "}
-                  {context.subscriptionDaysLeft ?? 0} hari). Segera perpanjang
-                  langganan agar kasir tidak terhenti.
+                  {subInfo.statusText} Checkout kasir dikunci sementara hingga
+                  diperpanjang.
                 </span>
               ) : (
                 <span>
-                  Masa trial tersisa {context.subscriptionDaysLeft} hari lagi.
-                  Pilih paket bulanan di Pengaturan kapan saja.
+                  {subInfo.statusText} Perpanjang atau ubah paket kapan saja di
+                  Pengaturan.
                 </span>
               )}
             </div>
