@@ -5,8 +5,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Copy,
+  ImagePlus,
   Landmark,
   Loader2,
+  LocateFixed,
   MapPin,
   MessageCircle,
   Minus,
@@ -15,6 +17,7 @@ import {
   Search,
   ShoppingBag,
   Store,
+  Upload,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -86,9 +89,80 @@ export function StorefrontClient({ data }: { data: PublicStorefrontData }) {
         : "cash"
     );
   const [notes, setNotes] = useState("");
+  // Delivery location state (required when orderType === "delivery")
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [deliveryMapsUrl, setDeliveryMapsUrl] = useState("");
+  const [deliveryCoords, setDeliveryCoords] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+
+  // QRIS payment proof state (required when paymentMethod === "qris")
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofPreview, setProofPreview] = useState<string | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [orderSuccess, setOrderSuccess] =
     useState<CreatedOrderResult | null>(null);
+
+  const handleUseMyLocation = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      toast.error(
+        "Lokasi GPS tidak didukung",
+        "Ketik alamat lengkap atau tempel link Google Maps Anda."
+      );
+      return;
+    }
+
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const mapsUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+        setDeliveryCoords({ lat, lng });
+        setDeliveryMapsUrl(mapsUrl);
+        if (!deliveryAddress.trim()) {
+          setDeliveryAddress(`Titik GPS (${lat}, ${lng})`);
+        }
+        toast.success("Lokasi berhasil diambil!", "Titik peta & link Google Maps terpasang.");
+        setLocatingGps(false);
+      },
+      (err) => {
+        setLocatingGps(false);
+        toast.error(
+          "Gagal mengambil lokasi GPS",
+          err.code === 1
+            ? "Izinkan akses lokasi pada browser, atau isi alamat secara manual."
+            : "Pastikan GPS aktif lalu coba lagi."
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleProofFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast.error("Format file tidak didukung", "Gunakan JPG, PNG, atau WebP.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error("Ukuran gambar terlalu besar", "Maksimal 4 MB.");
+      e.target.value = "";
+      return;
+    }
+    setProofFile(file);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setProofPreview(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -190,10 +264,63 @@ export function StorefrontClient({ data }: { data: PublicStorefrontData }) {
       toast.error("Nomor WhatsApp tidak valid", "Contoh: 081234567890.");
       return;
     }
+    if (
+      orderType === "delivery" &&
+      !deliveryAddress.trim() &&
+      !deliveryMapsUrl.trim()
+    ) {
+      toast.error(
+        "Lokasi pengantaran wajib diisi",
+        "Tekan 'Gunakan Lokasi Saya' atau ketik alamat lengkap Anda."
+      );
+      return;
+    }
+    if (paymentMethod === "qris" && !proofFile) {
+      toast.error(
+        "Bukti pembayaran QRIS wajib diunggah",
+        "Scan QRIS, bayar, lalu upload foto/screenshot bukti transfer."
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
       const supabase = createClient();
+
+      let uploadedProofUrl: string | null = null;
+      if (paymentMethod === "qris" && proofFile) {
+        const ext = proofFile.name.split(".").pop()?.toLowerCase() || "jpg";
+        const safeExt = ["jpg", "jpeg", "png", "webp"].includes(ext)
+          ? ext
+          : "jpg";
+        const randId =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        const filePath = `${tenant.slug}/${randId}.${safeExt}`;
+
+        const { error: uploadErr } = await supabase.storage
+          .from("order-payment-proofs")
+          .upload(filePath, proofFile, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: proofFile.type,
+          });
+
+        if (uploadErr) {
+          throw new Error(
+            uploadErr.message.includes("Bucket not found")
+              ? "Penyimpanan bukti transfer belum aktif. Hubungi toko / jalankan migrasi 0024_online_order_delivery_and_proof.sql."
+              : `Gagal mengunggah bukti transfer: ${uploadErr.message}`
+          );
+        }
+
+        const { data: pubData } = supabase.storage
+          .from("order-payment-proofs")
+          .getPublicUrl(filePath);
+        uploadedProofUrl = pubData.publicUrl;
+      }
+
       const payloadItems = cart.map((l) => ({
         product_id: l.product.id,
         qty: l.qty,
@@ -209,6 +336,11 @@ export function StorefrontClient({ data }: { data: PublicStorefrontData }) {
           p_payment_method: paymentMethod,
           p_notes: notes.trim() || null,
           p_items: payloadItems,
+          p_delivery_address:
+            orderType === "delivery" ? deliveryAddress.trim() || null : null,
+          p_delivery_maps_url:
+            orderType === "delivery" ? deliveryMapsUrl.trim() || null : null,
+          p_payment_proof_url: uploadedProofUrl,
         }
       );
 
@@ -217,6 +349,8 @@ export function StorefrontClient({ data }: { data: PublicStorefrontData }) {
       const res = rpcData as CreatedOrderResult;
       setOrderSuccess(res);
       setCart([]);
+      setProofFile(null);
+      setProofPreview(null);
       setCheckoutOpen(false);
       toast.success("Pesanan berhasil dikirim!", `Kode: ${res.order_code}`);
     } catch (err) {
@@ -314,6 +448,12 @@ export function StorefrontClient({ data }: { data: PublicStorefrontData }) {
           ORDER_TYPE_OPTIONS.find((o) => o.value === orderSuccess.order_type)
             ?.label ?? orderSuccess.order_type
         }`,
+        orderSuccess.order_type === "delivery" && deliveryAddress.trim()
+          ? `Alamat Antar: ${deliveryAddress.trim()}`
+          : "",
+        orderSuccess.order_type === "delivery" && deliveryMapsUrl.trim()
+          ? `Lokasi Maps: ${deliveryMapsUrl.trim()}`
+          : "",
         `Metode Bayar: ${
           PAYMENT_OPTIONS.find((o) => o.value === orderSuccess.payment_method)
             ?.label ?? orderSuccess.payment_method
@@ -748,6 +888,72 @@ export function StorefrontClient({ data }: { data: PublicStorefrontData }) {
             </div>
           </div>
 
+          {/* Delivery Location (required when Antar / Delivery) */}
+          {orderType === "delivery" && (
+            <div className="space-y-2.5 rounded-2xl border border-navy-200 bg-navy-50/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-navy-900">
+                  <MapPin className="h-3.5 w-3.5 text-accent-500" />
+                  Lokasi Pengantaran (Wajib)
+                </label>
+                <button
+                  type="button"
+                  disabled={locatingGps}
+                  onClick={handleUseMyLocation}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-navy-800 disabled:opacity-60"
+                >
+                  {locatingGps ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <LocateFixed className="h-3 w-3 text-accent-400" />
+                  )}
+                  Gunakan Lokasi Saya
+                </button>
+              </div>
+
+              <textarea
+                rows={2}
+                required={orderType === "delivery" && !deliveryMapsUrl.trim()}
+                value={deliveryAddress}
+                onChange={(e) => setDeliveryAddress(e.target.value)}
+                placeholder="Contoh: Jl. Merdeka No. 12, RT 02/05, pagar hitam sebelah masjid"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs outline-none focus:border-accent-500"
+              />
+
+              <input
+                type="url"
+                value={deliveryMapsUrl}
+                onChange={(e) => setDeliveryMapsUrl(e.target.value)}
+                placeholder="Link Google Maps (otomatis terisi saat klik Gunakan Lokasi Saya)"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs outline-none focus:border-accent-500"
+              />
+
+              {deliveryCoords && (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <iframe
+                    title="Preview Lokasi Pengantaran"
+                    src={`https://maps.google.com/maps?q=${deliveryCoords.lat},${deliveryCoords.lng}&z=16&output=embed`}
+                    className="h-44 w-full border-0"
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                  />
+                </div>
+              )}
+
+              {deliveryMapsUrl && (
+                <a
+                  href={deliveryMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-accent-600 hover:underline"
+                >
+                  <MapPin className="h-3 w-3" />
+                  Cek titik lokasi di Google Maps
+                </a>
+              )}
+            </div>
+          )}
+
           {/* Payment Method + Live QRIS / Bank Info */}
           <div className="space-y-2.5">
             <label className="block text-xs font-semibold text-slate-700">
@@ -772,6 +978,63 @@ export function StorefrontClient({ data }: { data: PublicStorefrontData }) {
             </div>
 
             {renderPaymentDetails(paymentMethod)}
+
+            {/* Required Proof Upload when paying with QRIS */}
+            {paymentMethod === "qris" && (
+              <div className="space-y-2 rounded-2xl border border-accent-200 bg-accent-50/50 p-3.5">
+                <p className="text-xs font-bold text-navy-900">
+                  Upload Bukti Transfer QRIS{" "}
+                  <span className="text-rose-600">*Wajib</span>
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  {proofPreview ? (
+                    <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                      <img
+                        src={proofPreview}
+                        alt="Preview bukti QRIS"
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProofFile(null);
+                          setProofPreview(null);
+                        }}
+                        aria-label="Hapus bukti"
+                        className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-navy-900/85 text-white hover:bg-rose-600"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-dashed border-accent-300 bg-white text-accent-500">
+                      <Upload className="h-6 w-6" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1 text-xs">
+                    <p className="truncate font-semibold text-navy-900">
+                      {proofFile
+                        ? proofFile.name
+                        : "Belum ada bukti pembayaran dipilih"}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Foto / screenshot pembayaran (JPG, PNG, WebP · Maks. 4 MB)
+                    </p>
+                    <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-navy-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-navy-800">
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      {proofFile ? "Ganti Bukti" : "Pilih Bukti Transfer"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleProofFileSelect}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>

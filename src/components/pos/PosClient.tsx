@@ -10,10 +10,13 @@ import {
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
+  Eye,
   FileText,
   Landmark,
   Link2,
   Loader2,
+  MapPin,
   Maximize2,
   MessageCircle,
   Minus,
@@ -916,6 +919,14 @@ export function PosClient({
         p_shift_id: shift?.id || null,
         p_notes: activeOnlineOrder
           ? `Pesanan Online ${activeOnlineOrder.order_code} (${ORDER_TYPE_LABELS[activeOnlineOrder.order_type]})${
+              activeOnlineOrder.delivery_address
+                ? ` · Alamat: ${activeOnlineOrder.delivery_address}`
+                : ""
+            }${
+              activeOnlineOrder.delivery_maps_url
+                ? ` · Maps: ${activeOnlineOrder.delivery_maps_url}`
+                : ""
+            }${
               activeOnlineOrder.notes ? ` · ${activeOnlineOrder.notes}` : ""
             }`
           : null,
@@ -2363,6 +2374,43 @@ export function PosClient({
                         <p className="border-t border-slate-200 pt-1 text-[11px] italic text-slate-500">
                           Catatan: {order.notes}
                         </p>
+                      )}
+                      {(order.delivery_address || order.delivery_maps_url) && (
+                        <div className="border-t border-slate-200 pt-1.5 text-[11px] text-navy-900 space-y-1">
+                          {order.delivery_address && (
+                            <p className="flex items-start gap-1">
+                              <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-accent-500" />
+                              <span>
+                                <strong>Alamat Antar:</strong>{" "}
+                                {order.delivery_address}
+                              </span>
+                            </p>
+                          )}
+                          {order.delivery_maps_url && (
+                            <a
+                              href={order.delivery_maps_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-bold text-accent-600 hover:underline"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              Buka Titik Lokasi di Google Maps
+                            </a>
+                          )}
+                        </div>
+                      )}
+                      {order.payment_proof_url && (
+                        <div className="border-t border-slate-200 pt-1.5">
+                          <a
+                            href={order.payment_proof_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100"
+                          >
+                            <Eye className="h-3 w-3" />
+                            Lihat Bukti Transfer QRIS
+                          </a>
+                        </div>
                       )}
                     </div>
 

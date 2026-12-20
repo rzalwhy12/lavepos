@@ -402,6 +402,9 @@ export interface OnlineOrder {
   order_type: OnlineOrderType;
   payment_method: "cash" | "qris" | "transfer";
   notes: string | null;
+  delivery_address?: string | null;
+  delivery_maps_url?: string | null;
+  payment_proof_url?: string | null;
   items: OnlineOrderItem[];
   subtotal: number;
   tax_enabled_snapshot: boolean;
